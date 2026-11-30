@@ -30,7 +30,9 @@ from app.models.user import User
 from app.services.points import award_points_for_survey
 
 from .recurring import (
+    apply_motivation_check,
     filter_schema_for_recurring,
+    latest_motivation_check,
     merge_carried_forward,
     previous_completed_response,
     recurring_question_ids,
@@ -254,6 +256,10 @@ def finalize_submission(
         )
         if recurring_ids is not None:
             response.answers = merge_carried_forward(previous, response.answers or {}, recurring_ids)
+            # 중요도·자신감(B-2-1·2)은 주 1회 동기 점검의 최근 점수를 쓴다.
+            response.answers = apply_motivation_check(
+                response.answers, latest_motivation_check(db, user.id, previous), recurring_ids
+            )
             asked_ids = set(recurring_ids)
 
     derived = run_scoring(scoring_module, response.answers or {}, context)

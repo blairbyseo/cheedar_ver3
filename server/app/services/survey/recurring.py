@@ -19,15 +19,18 @@ from typing import Any, Optional
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.models.motivation import MotivationCheck
 from app.models.survey import SurveyResponse, SurveyResponseStatus
 
 # 스키마 version → 재설문에서 다시 묻는 문항 id.
 # 스키마 JSON 에 ``recurring_question_ids`` 가 있으면 그 값이 우선한다(관리자 조정용).
 # C-10-h(운동 못 한 날 죄책감)는 미팅에서 제외하기로 해 넣지 않는다.
+# B-2-1(중요도)·B-2-2(자신감)는 주 1회 동기 점검(MotivationCheck)이 이미 묻고 있어
+# 재설문에서는 빼고, 제출 시 최근 동기 점검 점수를 가져다 쓴다(MOTIVATION_CHECK_FIELDS).
 _DEFAULT_RECURRING_QUESTION_IDS: dict[str, tuple[str, ...]] = {
     "v3": (
         "A-10",
-        "B-2-1", "B-2-2", "B-2-3", "B-2-4",
+        "B-2-3", "B-2-4",
         "C-1-1", "C-1-2",
         "C-9-1",
         "C-10",
@@ -56,6 +59,9 @@ _ASK_ONLY_IF_PREVIOUSLY_PRESENT = {
     "C-9-1": _c9_was_present,
     "C-10": _c10_was_present,
 }
+
+# 동기 점검(MotivationCheck) 컬럼 → 같은 내용을 묻는 설문 문항.
+MOTIVATION_CHECK_FIELDS = {"B-2-1": "importance", "B-2-2": "confidence"}
 
 # answers 안에 이어받기 내역을 남기는 예약 키(문항 id 와 겹치지 않음).
 CARRIED_FORWARD_KEY = "_carried_forward"
@@ -165,3 +171,45 @@ def should_emit_risk_flag(source_ids: frozenset[str], asked_ids: Optional[set[st
     재설문이면 플래그를 만든 문항 중 하나라도 이번에 물었을 때만 올린다.
     """
     return asked_ids is None or bool(source_ids & asked_ids)
+
+
+def latest_motivation_check(
+    db: Session, user_id: int, previous: Optional[SurveyResponse]
+) -> Optional[MotivationCheck]:
+    """직전 완료 설문 이후에 한 가장 최근 동기 점검. 없으면 None.
+
+    직전 설문보다 오래된 점검은 쓰지 않는다 — 그 경우엔 설문 답이 더 최신이다.
+    """
+    stmt = select(MotivationCheck).where(MotivationCheck.user_id == user_id)
+    if previous is not None and previous.completed_at is not None:
+        stmt = stmt.where(MotivationCheck.created_at > previous.completed_at)
+    return db.execute(stmt.order_by(MotivationCheck.created_at.desc()).limit(1)).scalars().first()
+
+
+def apply_motivation_check(
+    merged_answers: dict[str, Any], check: Optional[Any], asked_ids: list[str]
+) -> dict[str, Any]:
+    """재설문에서 묻지 않은 B-2-1·B-2-2 를 최근 동기 점검 점수로 채운다.
+
+    merge_carried_forward 결과에 적용한다. 점검이 없으면 이어받은 설문 값을 그대로 둔다.
+    어디서 온 값인지는 CARRIED_FORWARD_KEY 메타에 남긴다.
+    """
+    if check is None:
+        return merged_answers
+    asked = set(asked_ids)
+    out = dict(merged_answers)
+    meta = dict(out.get(CARRIED_FORWARD_KEY) or {})
+    filled: list[str] = []
+    for qid, field in MOTIVATION_CHECK_FIELDS.items():
+        value = getattr(check, field, None)
+        if qid in asked or value is None:
+            continue
+        out[qid] = int(value)
+        filled.append(qid)
+    if filled:
+        meta["carried_question_ids"] = [
+            q for q in meta.get("carried_question_ids", []) if q not in filled
+        ]
+        meta["from_motivation_check"] = {"id": getattr(check, "id", None), "question_ids": filled}
+        out[CARRIED_FORWARD_KEY] = meta
+    return out

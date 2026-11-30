@@ -4,6 +4,7 @@ from types import SimpleNamespace
 from app.services.survey.loader import load_schema
 from app.services.survey.recurring import (
     CARRIED_FORWARD_KEY,
+    apply_motivation_check,
     filter_schema_for_recurring,
     merge_carried_forward,
     recurring_question_ids,
@@ -13,7 +14,7 @@ from app.services.survey.scoring import score
 
 _EXPECTED = [
     "A-10",
-    "B-2-1", "B-2-2", "B-2-3", "B-2-4",
+    "B-2-3", "B-2-4",
     "C-1-1", "C-1-2",
     "C-9-1",
     "C-10",
@@ -137,3 +138,29 @@ def test_stale_risk_flags_are_not_re_raised() -> None:
     assert should_emit_risk_flag(frozenset({"C-11-1", "C-11-2", "C-11-3"}), asked) is True
     # 온보딩(전 문항)은 항상 올린다
     assert should_emit_risk_flag(frozenset({"C-2-3"}), None) is True
+
+
+def test_importance_confidence_come_from_motivation_check() -> None:
+    assert "B-2-1" not in _EXPECTED and "B-2-2" not in _EXPECTED
+    previous = SimpleNamespace(id=7, answers={"B-2-1": 2, "B-2-2": 2, "B-2-3": 2, "F-1": "sleep"})
+    merged = merge_carried_forward(previous, {"B-2-3": 8}, _EXPECTED)
+    assert merged["B-2-1"] == 2  # 점검이 없으면 지난 설문 값 유지
+
+    # 동기 점검이 없으면 그대로
+    assert apply_motivation_check(merged, None, _EXPECTED) == merged
+
+    check = SimpleNamespace(id=31, importance=8, confidence=7)
+    out = apply_motivation_check(merged, check, _EXPECTED)
+    assert out["B-2-1"] == 8 and out["B-2-2"] == 7 and out["B-2-3"] == 8
+    meta = out[CARRIED_FORWARD_KEY]
+    assert meta["from_motivation_check"] == {"id": 31, "question_ids": ["B-2-1", "B-2-2"]}
+    assert "B-2-1" not in meta["carried_question_ids"] and "F-1" in meta["carried_question_ids"]
+    assert merged["B-2-1"] == 2  # 원본은 건드리지 않는다
+
+    flags = score("v3", out, _CTX)
+    assert flags["importance"] == 8 and flags["readiness_stage"] == "action_ready"
+
+    # 스키마에서 B-2-1 을 다시 묻도록 바꾸면 설문 답이 우선
+    asked = _EXPECTED + ["B-2-1"]
+    kept = apply_motivation_check({"B-2-1": 5, CARRIED_FORWARD_KEY: {"carried_question_ids": []}}, check, asked)
+    assert kept["B-2-1"] == 5 and kept["B-2-2"] == 7

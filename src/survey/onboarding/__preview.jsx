@@ -19,7 +19,7 @@ globalThis.fetch = (url, opts) => {
 // ?age=30 은 가입 때 나이를 넣은 것처럼 미리 채운다(19 이상이면 성인용 문구).
 // ?due=recurring 으로 재설문(2주 주기) 축약본 미리보기 — 서버 필터와 같은 문항만 남긴다.
 const RECURRING_IDS = new Set([
-  "A-10", "B-2-1", "B-2-2", "B-2-3", "B-2-4", "C-1-1", "C-1-2",
+  "A-10", "B-2-3", "B-2-4", "C-1-1", "C-1-2",
   "C-9-1", "C-10", "C-11-1", "C-11-2", "C-11-3",
 ]);
 const params = new URLSearchParams(window.location.search);
