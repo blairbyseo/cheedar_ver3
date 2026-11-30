@@ -4,7 +4,14 @@ import { usePoints, refreshPoints } from "../usePoints";
 import Exercise from "./Exercise";
 import RecordDateNav from "./RecordDateNav";
 import { dayWord, isLateRecord, isViewOnlyDate, todayStr } from "../utils/recordDate";
-import { formatClock, photoTakenAtFromDataUrl, suggestPlacement } from "../utils/photoTime";
+import {
+  PHOTO_REJECT_MESSAGE,
+  cameraButtonOpensCamera,
+  formatClock,
+  photoRejectReason,
+  photoTakenAtFromDataUrl,
+  suggestPlacement,
+} from "../utils/photoTime";
 import { useAiConsent } from "../notice/AiConsent";
 import { HealthSourcesLink } from "../notice/HealthSources";
 import { assetUrl } from "../api/base";
@@ -110,6 +117,10 @@ function Diet() {
   const [mealDescription, setMealDescription] = useState(""); // 분석 힌트용 설명(선택)
   // 사진 촬영 시각("YYYY-MM-DDTHH:mm:ss", 없으면 null) — 식사 시각으로 함께 저장한다.
   const [photoTakenAt, setPhotoTakenAt] = useState(null);
+  // 사진을 어디서 골랐는지("camera" | "gallery") — 분석 요청에 함께 보낸다.
+  const [photoSource, setPhotoSource] = useState("gallery");
+  // 직접 찍은 사진이 아니어서 거절했을 때의 안내 — 사진 고르는 버튼 바로 아래에 보여 준다.
+  const [photoError, setPhotoError] = useState("");
   // 촬영 시각이 지금 고른 날짜·끼니와 어긋날 때의 이동 제안({date, mealType}). 없으면 null.
   const [placementHint, setPlacementHint] = useState(null);
   const [manualEntry, setManualEntry] = useState({
@@ -249,6 +260,7 @@ function Diet() {
     setDeltaText("");
     setDeltaNote("");
     setAnalyzeError("");
+    setPhotoError("");
     setManualEntry({ menu: "", calories: "", protein: "", carbs: "", fat: "" });
     setShowPointReward(false);
     setSavedMessage("");
@@ -305,20 +317,30 @@ function Diet() {
 
   // fromCamera: '카메라로 촬영/재촬영' 버튼으로 방금 찍은 사진인지.
   function handleImageUpload(e, fromCamera = false) {
-    const file = e.target.files?.[0];
+    const input = e.target;
+    const file = input.files?.[0];
     if (!file) return;
-    setImageFile(file);
-    setItems([]);
-    setAnalysis(null);
-    setAnalyzeError("");
-    setPhotoTakenAt(null);
-    setPlacementHint(null);
+    // PC 브라우저에서는 '카메라로 촬영'도 파일 선택 창이라 갤러리 사진처럼 검사한다.
+    const trustedCamera = fromCamera && cameraButtonOpensCamera();
     const reader = new FileReader();
     reader.onload = () => {
+      // 직접 찍은 사진만 받는다 — 스크린샷·받은 사진이면 지금 화면을 그대로 두고 안내만 한다.
+      const rejected = photoRejectReason(file.name, reader.result, { trustedCamera });
+      input.value = ""; // 같은 파일을 다시 골라도 반응하도록
+      if (rejected) {
+        setPhotoError(PHOTO_REJECT_MESSAGE[rejected]);
+        return;
+      }
+      setImageFile(file);
+      setPhotoSource(trustedCamera ? "camera" : "gallery");
+      setItems([]);
+      setAnalysis(null);
+      setAnalyzeError("");
+      setPhotoError("");
       setUploadedImagePreview(reader.result);
       // 미리보기와 같은 데이터에서 촬영 시각을 꺼내고, 지금 고른 날짜·끼니와 어긋나면
       // 옮길지 묻는다. 자동으로 옮기지는 않는다 — 날짜에 따라 적립 포인트가 달라지기 때문.
-      const stamp = photoTakenAtFromDataUrl(reader.result, { fromCamera });
+      const stamp = photoTakenAtFromDataUrl(reader.result, { fromCamera: trustedCamera });
       setPhotoTakenAt(stamp);
       setPlacementHint(suggestPlacement(stamp, recordDate, selectedMealType));
     };
@@ -349,6 +371,7 @@ function Diet() {
       const formData = new FormData();
       formData.append("file", imageFile);
       formData.append("meal_time", selectedMealLabel || "");
+      formData.append("source", photoSource); // 서버도 갤러리 사진의 촬영 정보를 다시 확인한다
       if (mealDescription.trim()) formData.append("description", mealDescription.trim());
 
       const res = await fetch("/api/meals/analyze", {
@@ -356,6 +379,14 @@ function Diet() {
         credentials: "include",
         body: formData,
       });
+      if (res.status === 422) {
+        // 서버가 '직접 찍은 사진이 아니다'라고 거절한 경우 — 안내 문구를 그대로 보여 준다.
+        const body = await res.json().catch(() => null);
+        setPhotoError(
+          typeof body?.detail === "string" ? body.detail : PHOTO_REJECT_MESSAGE["no-camera-info"]
+        );
+        return;
+      }
       if (!res.ok) throw new Error(`analyze ${res.status}`);
       const data = await res.json();
 
@@ -380,6 +411,7 @@ function Diet() {
     setItems([]);
     setAnalysis(null);
     setAnalyzeError("");
+    setPhotoError("");
   }
 
   function handleManualChange(field, value) {
@@ -855,6 +887,11 @@ function Diet() {
                     {isAnalyzing ? "분석 중..." : "업로드 후 AI분석"}
                   </button>
                 </div>
+                {photoError && (
+                  <p className="meal-photo-error" role="alert">
+                    {photoError}
+                  </p>
+                )}
                 {placementHint && photoTakenAt && !showPointReward && (
                   <div className="meal-time-hint" role="status">
                     <p className="meal-time-hint-text">
@@ -912,6 +949,11 @@ function Diet() {
                     />
                   </label>
                 </div>
+                {photoError && (
+                  <p className="meal-photo-error" role="alert">
+                    {photoError}
+                  </p>
+                )}
               </div>
             )}
           </section>

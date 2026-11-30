@@ -50,6 +50,9 @@ class Settings(BaseSettings):
     max_upload_mb: int = 10
     # 식단 사진을 저장·분석하기 전에 줄일 긴 변 길이(px). 0 이면 줄이지 않는다.
     meal_image_max_side: int = 1024
+    # 사진 출처(source)를 안 보내는 예전 앱의 식단 사진도 '직접 찍은 사진인지' 검사할지.
+    # 켜면 예전 앱에서 촬영 정보 없는 사진이 모두 막힌다 — 예전 앱이 거의 사라진 뒤에 켠다.
+    meal_photo_check_unknown_source: bool = False
 
     # --- Exercise ----------------------------------------------------------
     # 운동 소모 칼로리 계산(MET×체중×시간)용 기본 체중(kg). 회원가입 때 체중을

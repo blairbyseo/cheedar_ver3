@@ -15,6 +15,7 @@ S3 자격증명은 boto3 기본 chain 으로 탐색:
 """
 
 import io
+import re
 import uuid
 from pathlib import Path
 
@@ -86,6 +87,46 @@ def strip_image_metadata(contents: bytes, content_type: str) -> bytes:
         ) from exc
 
 
+_EXIF_IFD = 0x8769
+_TAG_DATETIME_ORIGINAL = 0x9003
+_TAG_DATETIME_DIGITIZED = 0x9004
+_TAG_MAKE = 0x010F
+_TAG_MODEL = 0x0110
+_SCREENSHOT_NAME = re.compile(
+    r"screen[\s_-]?shot|screen[\s_-]?capture|스크린샷|화면\s?캡처", re.IGNORECASE
+)
+
+NOT_OWN_PHOTO_MESSAGE = (
+    "직접 찍은 사진만 올릴 수 있어요. 스크린샷이나 받은 사진은 올릴 수 없어요. "
+    "'카메라로 촬영'으로 찍어 주세요."
+)
+
+
+def has_camera_capture_info(contents: bytes) -> bool:
+    """카메라로 찍은 사진인지 — 촬영 시각과 카메라 제조사·기종이 적혀 있으면 True.
+
+    스크린샷·인터넷에서 받은 사진·메신저로 받은 사진에는 이 정보가 대부분 없다.
+    앱(src/utils/photoTime.js photoRejectReason)과 같은 기준이다.
+    읽을 수 없는 파일은 False.
+    """
+    try:
+        with Image.open(io.BytesIO(contents)) as img:
+            exif = img.getexif()
+            sub = exif.get_ifd(_EXIF_IFD)
+            captured = sub.get(_TAG_DATETIME_ORIGINAL) or sub.get(_TAG_DATETIME_DIGITIZED)
+            camera = exif.get(_TAG_MAKE) or exif.get(_TAG_MODEL)
+            return bool(str(captured or "").strip() and str(camera or "").strip())
+    except Exception:  # Pillow 는 손상 파일에 여러 종류의 예외를 던진다
+        return False
+
+
+def is_own_photo(contents: bytes, filename: str | None) -> bool:
+    """직접 찍은 사진으로 볼 수 있는지 (파일 이름이 스크린샷이 아니고 촬영 정보가 있음)."""
+    if _SCREENSHOT_NAME.search(filename or ""):
+        return False
+    return has_camera_capture_info(contents)
+
+
 def _s3_client():
     """현재 .env / aws configure 자격증명으로 S3 client 생성.
     매 호출마다 새로 만들어도 boto3 가 내부적으로 캐싱하므로 성능 부담 없음."""
@@ -97,10 +138,15 @@ def _s3_client():
     )
 
 
-def save_meal_image(file: UploadFile) -> tuple[Path, str]:
+def save_meal_image(file: UploadFile, source: str = "") -> tuple[Path, str]:
     """업로드된 식단 사진을 S3 에 저장하고 (로컬 임시 경로, 공개 URL) 반환.
 
     OpenAI 분석을 base64 로 처리해야 해서 로컬에도 잠시 떨어뜨림.
+
+    source: 앱이 알려 주는 사진 출처.
+    - "gallery": 직접 찍은 사진인지 확인하고, 아니면 422 (2026-11-30 사용자 결정).
+    - "camera": 앱에서 방금 찍은 사진 — 확인하지 않는다(촬영 정보가 없는 기기가 있을 수 있다).
+    - 그 외(출처를 안 보내는 예전 앱): settings.meal_photo_check_unknown_source 가 켜져 있을 때만 확인.
     """
     if file.content_type not in ALLOWED_CONTENT_TYPES:
         raise HTTPException(
@@ -115,6 +161,13 @@ def save_meal_image(file: UploadFile) -> tuple[Path, str]:
             status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
             f"Image exceeds {settings.max_upload_mb}MB",
         )
+
+    # 촬영 정보는 아래에서 지워지므로 그 전에 확인한다.
+    must_check = source == "gallery" or (
+        source != "camera" and settings.meal_photo_check_unknown_source
+    )
+    if must_check and not is_own_photo(contents, file.filename):
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, NOT_OWN_PHOTO_MESSAGE)
 
     # 위치 등 메타데이터를 지운 사본만 S3·로컬·OpenAI 로 보낸다.
     contents = strip_image_metadata(contents, file.content_type)

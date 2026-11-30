@@ -102,6 +102,7 @@ def analyze_image(
     file: UploadFile | None = File(default=None),
     meal_time: str = Form(default=""),
     description: str = Form(default=""),
+    source: str = Form(default=""),  # 사진 출처 "camera" | "gallery" (예전 앱은 안 보냄)
     user: User = Depends(get_ai_consented_user),
     db: Session = Depends(get_db),
 ) -> AIAnalysisResult:
@@ -114,7 +115,7 @@ def analyze_image(
     public_url: str | None = None
     abs_path: Path | None = None
     if file is not None:
-        saved_path, public_url = save_meal_image(file)
+        saved_path, public_url = save_meal_image(file, source=source)
         abs_path = Path(saved_path)
     saved = time.perf_counter()
 

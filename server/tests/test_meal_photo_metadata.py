@@ -212,3 +212,64 @@ def test_small_photo_not_upscaled():
     cleaned = strip_image_metadata(_jpeg_with_exif(size=(40, 20), orientation=1), "image/jpeg")
     with Image.open(io.BytesIO(cleaned)) as img:
         assert img.size == (40, 20)
+
+
+# ── 직접 찍은 사진인지 확인 (스크린샷·받은 사진 차단) ──────────────────────────
+
+
+def _plain_jpeg() -> bytes:
+    out = io.BytesIO()
+    Image.new("RGB", (40, 20), (10, 120, 200)).save(out, format="JPEG")
+    return out.getvalue()
+
+
+def _jpeg_with(make: str | None, captured: str | None) -> bytes:
+    exif = Image.Exif()
+    if make:
+        exif[0x010F] = make
+    if captured:
+        exif.get_ifd(EXIF_IFD)[DATETIME_ORIGINAL] = captured
+    out = io.BytesIO()
+    Image.new("RGB", (40, 20), (10, 120, 200)).save(out, format="JPEG", exif=exif)
+    return out.getvalue()
+
+
+def test_camera_photo_is_own_photo():
+    from app.services.uploads import is_own_photo
+
+    assert is_own_photo(_jpeg_with_exif(), "20261130_121500.jpg")
+
+
+def test_photo_without_exif_is_rejected():
+    from app.services.uploads import is_own_photo
+
+    assert not is_own_photo(_plain_jpeg(), "download.jpg")
+
+
+def test_png_screenshot_is_rejected():
+    from app.services.uploads import is_own_photo
+
+    out = io.BytesIO()
+    Image.new("RGB", (10, 10)).save(out, format="PNG")
+    assert not is_own_photo(out.getvalue(), "image.png")
+
+
+def test_capture_time_alone_or_maker_alone_is_not_enough():
+    from app.services.uploads import has_camera_capture_info
+
+    assert not has_camera_capture_info(_jpeg_with(make=None, captured="2026:11:30 12:15:00"))
+    assert not has_camera_capture_info(_jpeg_with(make="TestPhoneMaker", captured=None))
+    assert has_camera_capture_info(_jpeg_with(make="TestPhoneMaker", captured="2026:11:30 12:15:00"))
+
+
+def test_screenshot_file_name_is_rejected_even_with_exif():
+    from app.services.uploads import is_own_photo
+
+    assert not is_own_photo(_jpeg_with_exif(), "Screenshot_20261130_121500_Chrome.jpg")
+    assert not is_own_photo(_jpeg_with_exif(), "스크린샷 2026-11-30.jpg")
+
+
+def test_unreadable_file_is_rejected():
+    from app.services.uploads import is_own_photo
+
+    assert not is_own_photo(b"this is not an image", "photo.jpg")

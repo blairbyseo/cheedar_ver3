@@ -874,6 +874,19 @@
   font-weight: 700;
   color: var(--text-main);
 }
+/* 직접 찍은 사진이 아니어서 거절했을 때의 안내 — 사진 고르는 버튼 바로 아래 */
+.meal-photo-error {
+  margin: 12px 0 0;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: #fdf0ee;
+  color: #b3402c;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.45;
+  text-align: left;
+}
+
 .meal-time-hint-note {
   margin: 4px 0 0;
   font-size: 12px;

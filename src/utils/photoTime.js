@@ -6,7 +6,10 @@
  *
  * 위치(GPS) 등 다른 EXIF 값은 읽지 않는다 — 촬영 시각만 쓴다.
  * JPEG 만 지원한다. PNG/WebP(스크린샷·받은 사진)는 시각 정보가 없는 게 보통이라 null.
+ *
+ * 같은 정보로 '직접 찍은 사진인지'도 가린다(photoRejectReason) — 스크린샷·받은 사진 차단.
  */
+import { Capacitor } from "@capacitor/core";
 import { isViewOnlyDate, todayStr, toDateStr } from "./recordDate";
 
 // EXIF 는 파일 맨 앞쪽에 있다. 썸네일이 커도 이 정도면 충분하다.
@@ -16,6 +19,8 @@ const TAG_EXIF_IFD = 0x8769;          // IFD0 → Exif 하위 IFD 위치
 const TAG_DATETIME = 0x0132;          // 파일 수정 시각 (촬영 시각이 없을 때 차선)
 const TAG_DATETIME_ORIGINAL = 0x9003; // 촬영 시각
 const TAG_DATETIME_DIGITIZED = 0x9004;
+const TAG_MAKE = 0x010f;              // 카메라 제조사
+const TAG_MODEL = 0x0110;             // 카메라 기종
 
 // IFD(태그 목록) 하나에서 원하는 태그들의 값을 찾는다. ASCII·LONG 만 다룬다.
 function readIfd(view, tiffStart, ifdOffset, little, wanted) {
@@ -50,6 +55,16 @@ function readIfd(view, tiffStart, ifdOffset, little, wanted) {
 
 // JPEG 앞부분에서 EXIF 촬영 시각 원문("YYYY:MM:DD HH:MM:SS")을 꺼낸다. 없으면 null.
 export function readExifDateString(buffer) {
+  const info = readExifInfo(buffer);
+  return info ? info.captured || info.modified || null : null;
+}
+
+/* JPEG 앞부분의 EXIF 에서 '카메라로 찍은 사진인지' 가늠할 값들을 꺼낸다. EXIF 가 없으면 null.
+ * - captured: 촬영 시각(DateTimeOriginal, 없으면 DateTimeDigitized) — 카메라만 적는다
+ * - modified: 파일 수정 시각(DateTime) — 편집 프로그램도 적으므로 촬영의 증거는 아니다
+ * - make / model: 카메라 제조사·기종
+ */
+export function readExifInfo(buffer) {
   const view = new DataView(buffer);
   if (view.byteLength < 4 || view.getUint16(0) !== 0xffd8) return null; // JPEG 아님
 
@@ -79,6 +94,8 @@ export function readExifDateString(buffer) {
     const ifd0 = readIfd(view, tiff, view.getUint32(tiff + 4, little), little, [
       TAG_EXIF_IFD,
       TAG_DATETIME,
+      TAG_MAKE,
+      TAG_MODEL,
     ]);
     const sub =
       typeof ifd0[TAG_EXIF_IFD] === "number"
@@ -87,10 +104,69 @@ export function readExifDateString(buffer) {
             TAG_DATETIME_DIGITIZED,
           ])
         : {};
-    return sub[TAG_DATETIME_ORIGINAL] || sub[TAG_DATETIME_DIGITIZED] || ifd0[TAG_DATETIME] || null;
+    return {
+      captured: sub[TAG_DATETIME_ORIGINAL] || sub[TAG_DATETIME_DIGITIZED] || null,
+      modified: ifd0[TAG_DATETIME] || null,
+      make: (ifd0[TAG_MAKE] || "").trim() || null,
+      model: (ifd0[TAG_MODEL] || "").trim() || null,
+    };
   }
   return null;
 }
+
+// 미리보기용 dataUrl 의 앞부분만 바이트로 바꾼다(EXIF 는 파일 맨 앞에 있다). 실패하면 null.
+function headBytesOfDataUrl(dataUrl) {
+  const comma = typeof dataUrl === "string" ? dataUrl.indexOf(",") : -1;
+  if (comma <= 0 || !dataUrl.slice(0, comma).endsWith(";base64")) return null;
+  // base64 는 4글자 = 3바이트. 앞부분만 4의 배수 길이로 잘라 디코딩한다.
+  const chars = Math.ceil(HEAD_BYTES / 3) * 4;
+  const bin = atob(dataUrl.slice(comma + 1, comma + 1 + chars));
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
+  return bytes.buffer;
+}
+
+/* '카메라로 촬영' 버튼이 실제로 카메라를 여는 환경인지.
+ * 휴대폰(앱·모바일 웹)에서는 카메라가 열리지만, PC 브라우저에서는 같은 버튼이 파일 선택 창을
+ * 열어 아무 파일이나 고를 수 있다. 그래서 PC 에서는 갤러리 사진과 똑같이 검사한다.
+ */
+export function cameraButtonOpensCamera() {
+  if (Capacitor.isNativePlatform()) return true;
+  return typeof navigator !== "undefined" && /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+}
+
+const SCREENSHOT_NAME = /screen[\s_-]?shot|screen[\s_-]?capture|스크린샷|화면\s?캡처/i;
+
+/* 직접 찍은 사진이 아니면 올리지 못하게 한다(2026-11-30 사용자 결정). 올려도 되면 null,
+ * 아니면 이유: "screenshot"(파일 이름이 스크린샷) | "no-camera-info"(카메라 촬영 정보 없음).
+ *
+ * 기준: 카메라로 찍은 사진에는 촬영 시각과 카메라 제조사·기종이 적혀 있고, 스크린샷·인터넷에서
+ * 받은 사진·메신저로 받은 사진에는 대부분 없다. 파일 이름은 기기에 따라 안 넘어오거나 바뀔 수
+ * 있어 보조 수단으로만 쓴다.
+ * 한계: 촬영 정보가 남은 원본을 그대로 받은 사진은 통과하고, 편집하면서 정보가 지워진
+ * 본인 사진은 막힌다. 서버(save_meal_image)도 같은 검사를 한다.
+ *
+ * trustedCamera: 앱에서 방금 카메라로 찍은 사진 — 검사하지 않는다.
+ */
+export function photoRejectReason(fileName, dataUrl, { trustedCamera = false } = {}) {
+  if (trustedCamera) return null;
+  if (SCREENSHOT_NAME.test(fileName || "")) return "screenshot";
+  let info = null;
+  try {
+    const head = headBytesOfDataUrl(dataUrl);
+    info = head ? readExifInfo(head) : null;
+  } catch (err) {
+    console.warn("[photoTime] EXIF read failed:", err);
+  }
+  const fromCamera = Boolean(info && info.captured && (info.make || info.model));
+  return fromCamera ? null : "no-camera-info";
+}
+
+export const PHOTO_REJECT_MESSAGE = {
+  screenshot: "스크린샷은 올릴 수 없어요. 직접 찍은 식단 사진을 올려주세요.",
+  "no-camera-info":
+    "직접 찍은 사진만 올릴 수 있어요. 스크린샷이나 받은 사진은 올릴 수 없어요. '카메라로 촬영'으로 찍어 주세요.",
+};
 
 const pad = (n) => String(n).padStart(2, "0");
 
@@ -124,15 +200,8 @@ export function exifDateToStamp(raw) {
 export function photoTakenAtFromDataUrl(dataUrl, { fromCamera = false } = {}) {
   let stamp = null;
   try {
-    const comma = typeof dataUrl === "string" ? dataUrl.indexOf(",") : -1;
-    if (comma > 0 && dataUrl.slice(0, comma).endsWith(";base64")) {
-      // base64 는 4글자 = 3바이트. 앞부분만 4의 배수 길이로 잘라 디코딩한다.
-      const chars = Math.ceil(HEAD_BYTES / 3) * 4;
-      const bin = atob(dataUrl.slice(comma + 1, comma + 1 + chars));
-      const bytes = new Uint8Array(bin.length);
-      for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
-      stamp = exifDateToStamp(readExifDateString(bytes.buffer));
-    }
+    const head = headBytesOfDataUrl(dataUrl);
+    if (head) stamp = exifDateToStamp(readExifDateString(head));
   } catch (err) {
     console.warn("[photoTime] EXIF read failed:", err);
   }
