@@ -1,7 +1,7 @@
 """사전설문 v3: C-10 문구 "한 거" → "한 것" (스키마 통째 UPDATE)
 
-Revision ID: 0025_survey_v3_c10_wording
-Revises: 0024_daily_sleep
+Revision ID: 0035_survey_v3_c10_wording
+Revises: 0034_meal_photo_screening
 Create Date: 2026-11-16
 
 2026-11-09 미팅 요청. 런타임은 DB(survey_schemas)의 schema_json 을 읽으므로
@@ -18,8 +18,8 @@ from sqlalchemy.dialects.postgresql import JSONB
 
 from app.services.survey.loader import load_schema
 
-revision: str = "0025_survey_v3_c10_wording"
-down_revision: str | Sequence[str] | None = "0024_daily_sleep"
+revision: str = "0035_survey_v3_c10_wording"
+down_revision: str | Sequence[str] | None = "0034_meal_photo_screening"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
