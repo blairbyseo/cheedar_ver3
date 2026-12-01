@@ -258,6 +258,9 @@ public class SleepAnalysisTest {
         assertEquals(123L, back.endMs);
         assertEquals(Epoch.LIGHT, back.phase);
         assertEquals(0.25f, back.externalAudioFraction, 1e-6);
+        Epoch cv = Epoch.fromLine(new Epoch(5L, Epoch.REM, 0.01f, 1e-5f, 0f, 4f, 0.31f).toLine());
+        assertEquals(0.31f, cv.breathPeriodCv, 1e-6);
+        assertEquals(4f, Epoch.fromLine("5,1,0.01,1.0E-5,0.0,4.0").breathPeriodS, 1e-6); // 숨간격변동 없는 예전 줄
         assertNull(Epoch.fromLine("123,1,0.01"));   // 쓰다 끊긴 줄
         assertNull(Epoch.fromLine("abc,1,0,0,0"));
     }

@@ -44,7 +44,7 @@ class DailySleep(Base):
     breathing_detected_pct: Mapped[int | None] = mapped_column(Integer, nullable=True)  # 숨 잡힌 잠 칸 %
     apnea_count: Mapped[int | None] = mapped_column(Integer, nullable=True)  # 무호흡 의심
     hypopnea_count: Mapped[int | None] = mapped_column(Integer, nullable=True)  # 저호흡 의심
-    # ── 30초 칸별 밝기(조도센서)·움직임(가속도센서) 기록 — **기록 전용, 수면 판정에는 안 쓴다**.
+    # ── 30초 칸별 밝기(조도센서)·움직임(가속도센서) 기록 + (v2) 소리 특징 숫자 — **기록 전용, 수면 판정에는 안 쓴다**.
     # 며칠치를 모아 본 뒤 규칙에 넣을지 정한다(2026-11-30, alembic 0030). 형식은 schemas/health.py.
     # 한 밤에 수십 KB 라 목록 조회 때는 읽지 않도록 deferred — 필요할 때만 꺼낸다.
     sensor_series: Mapped[dict | None] = mapped_column(

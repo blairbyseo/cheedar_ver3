@@ -92,24 +92,27 @@ public class SensorEpochTest {
     @Test
     public void seriesJsonLinesUpWithEpochs() {
         List<Epoch> epochs = new ArrayList<>();
-        epochs.add(new Epoch(1_000_000L, Epoch.LIGHT, 0.01f, 1e-5f, 0f));
+        epochs.add(new Epoch(1_000_000L, Epoch.LIGHT, 0.01f, 4e-6f, 0.25f, 4f, 0.2f));
         epochs.add(new Epoch(1_030_000L, Epoch.AWAKE, 0f, 0f, 0f)); // 화면 켜짐 칸
-        epochs.add(new Epoch(1_060_000L, Epoch.DEEP, 0.003f, 1e-5f, 0f));
+        epochs.add(new Epoch(1_060_000L, Epoch.DEEP, 0.003f, 1e-6f, 0f)); // 숨이 안 잡힌 칸
         Map<Long, SensorEpoch.Reading> readings = new HashMap<>();
         readings.put(1_000_000L, new SensorEpoch.Reading(12, 35, 80, 98));
         readings.put(1_060_000L, new SensorEpoch.Reading(0, null, null, -97));
 
         assertEquals(
-            "{\"v\":1,\"start_ms\":1000000,\"t\":[0,30,60],\"phase\":[1,-1,2],\"lux\":[12,null,0],"
-                + "\"move\":[35,null,null],\"peak\":[80,null,null],\"face\":[98,null,-97]}",
+            "{\"v\":2,\"start_ms\":1000000,\"t\":[0,30,60],\"phase\":[1,-1,2],\"lux\":[12,null,0],"
+                + "\"move\":[35,null,null],\"peak\":[80,null,null],\"face\":[98,null,-97],"
+                + "\"rms\":[10000,null,3000],\"rms_sd\":[2000,null,1000],\"speech\":[250,null,0],"
+                + "\"breath_ms\":[4000,null,null],\"breath_cv\":[200,null,null]}",
             SensorEpoch.seriesJson(epochs, readings));
     }
 
     @Test
-    public void seriesJsonIsNullWithoutSensorData() {
+    public void seriesJsonWithoutSensorsStillCarriesSound() {
         List<Epoch> epochs = new ArrayList<>();
-        epochs.add(new Epoch(1_000_000L, Epoch.LIGHT, 0.01f, 1e-5f, 0f));
-        assertNull(SensorEpoch.seriesJson(epochs, new HashMap<>()));
+        epochs.add(new Epoch(1_000_000L, Epoch.LIGHT, 0.01f, 1e-6f, 0f));
+        String json = SensorEpoch.seriesJson(epochs, new HashMap<>()); // 센서가 없는 폰
+        assertTrue(json, json.contains("\"lux\":[null]") && json.contains("\"rms\":[10000]"));
         assertNull(SensorEpoch.seriesJson(new ArrayList<>(), new HashMap<>()));
     }
 }

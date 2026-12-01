@@ -65,7 +65,7 @@ public final class SleepAnalyzer {
         float external = speechFrames / (float) count;
         BreathingTracker.EpochBreath b = breathing.takeEpoch();
         int phase = EpochClassifier.classify(meanRms, variance, b.breathingPresent, b.breathPeriodCv, external);
-        Epoch e = new Epoch(nowMs, phase, meanRms, variance, external, b.breathPeriodS);
+        Epoch e = new Epoch(nowMs, phase, meanRms, variance, external, b.breathPeriodS, b.breathPeriodCv);
 
         rmsSum = 0;
         rmsSqSum = 0;

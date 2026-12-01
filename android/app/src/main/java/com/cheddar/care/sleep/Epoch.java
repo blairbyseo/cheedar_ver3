@@ -2,8 +2,8 @@ package com.cheddar.care.sleep;
 
 /**
  * 30초 한 칸의 판정 기록. 소리 자체는 들어 있지 않다 — 숫자 요약과 판정만.
- * 기록 파일 한 줄: "끝난시각ms,판정,평균크기,크기분산,말소리비율,숨주기초"
- * (2026-11-27 전 버전은 숨주기 없이 5개 — 그대로 읽는다.)
+ * 기록 파일 한 줄: "끝난시각ms,판정,평균크기,크기분산,말소리비율,숨주기초,숨간격변동"
+ * (2026-11-27 전 버전은 숨주기 없이 5개, 2026-12-01 전은 숨간격변동 없이 6개 — 그대로 읽는다.)
  */
 public final class Epoch {
 
@@ -22,18 +22,26 @@ public final class Epoch {
     public final float externalAudioFraction;
     /** 숨 쉬는 동안의 평균 숨 주기(초). 숨이 안 잡혔거나 예전 기록이면 0. 호흡수 = 60 / 이 값. */
     public final float breathPeriodS;
+    /** 숨 간격 변동계수 — 클수록 숨이 불규칙. 간격이 2개 미만이거나 예전 기록이면 0. */
+    public final float breathPeriodCv;
 
     public Epoch(long endMs, int phase, float meanRms, float rmsVariance, float externalAudioFraction) {
         this(endMs, phase, meanRms, rmsVariance, externalAudioFraction, 0f);
     }
 
     public Epoch(long endMs, int phase, float meanRms, float rmsVariance, float externalAudioFraction, float breathPeriodS) {
+        this(endMs, phase, meanRms, rmsVariance, externalAudioFraction, breathPeriodS, 0f);
+    }
+
+    public Epoch(long endMs, int phase, float meanRms, float rmsVariance, float externalAudioFraction, float breathPeriodS,
+                 float breathPeriodCv) {
         this.endMs = endMs;
         this.phase = phase;
         this.meanRms = meanRms;
         this.rmsVariance = rmsVariance;
         this.externalAudioFraction = externalAudioFraction;
         this.breathPeriodS = breathPeriodS;
+        this.breathPeriodCv = breathPeriodCv;
     }
 
     /**
@@ -45,19 +53,20 @@ public final class Epoch {
     }
 
     public String toLine() {
-        return endMs + "," + phase + "," + meanRms + "," + rmsVariance + "," + externalAudioFraction + "," + breathPeriodS;
+        return endMs + "," + phase + "," + meanRms + "," + rmsVariance + "," + externalAudioFraction + "," + breathPeriodS + "," + breathPeriodCv;
     }
 
     /** 파일 한 줄 → Epoch. 깨진 줄(앱이 쓰다 꺼진 마지막 줄 등)·사건 줄("E,…")·센서 줄("S,…")은 null. */
     public static Epoch fromLine(String line) {
         if (line == null || line.startsWith("E,") || line.startsWith("S,")) return null;
         String[] p = line.trim().split(",");
-        if (p.length != 5 && p.length != 6) return null;
+        if (p.length < 5 || p.length > 7) return null;
         try {
             int phase = Integer.parseInt(p[1]);
             if (phase < AWAKE || phase > REM) return null;
-            float period = p.length == 6 ? Float.parseFloat(p[5]) : 0f;
-            return new Epoch(Long.parseLong(p[0]), phase, Float.parseFloat(p[2]), Float.parseFloat(p[3]), Float.parseFloat(p[4]), period);
+            float period = p.length >= 6 ? Float.parseFloat(p[5]) : 0f;
+            float cv = p.length >= 7 ? Float.parseFloat(p[6]) : 0f;
+            return new Epoch(Long.parseLong(p[0]), phase, Float.parseFloat(p[2]), Float.parseFloat(p[3]), Float.parseFloat(p[4]), period, cv);
         } catch (NumberFormatException e) {
             return null;
         }

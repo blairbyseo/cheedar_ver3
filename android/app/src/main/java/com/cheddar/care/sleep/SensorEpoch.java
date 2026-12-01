@@ -140,7 +140,7 @@ final class SensorEpoch {
 
     // ───────── 하룻밤 묶음 ─────────
 
-    static final int SERIES_VERSION = 1;
+    static final int SERIES_VERSION = 2; // 2: 소리 특징(rms·rms_sd·speech·breath_ms·breath_cv) 추가(2026-12-01)
     /** 이보다 칸이 많으면(정상이라면 12시간 = 1,440칸) 묶음을 만들지 않는다 — 서버도 같은 한도. */
     static final int MAX_SERIES_EPOCHS = 2_000;
 
@@ -149,20 +149,24 @@ final class SensorEpoch {
      *
      * {"v":1,"start_ms":첫 칸 끝시각,"t":[첫 칸부터 몇 초 뒤],"phase":[…],"lux":[…],"move":[…],"peak":[…],"face":[…]}
      * - phase: 그 칸의 소리 판정(다듬기 전) 0 깸 · 1 얕은 잠 · 2 깊은 잠 · 3 렘, −1 은 화면이 켜져 있어 재지 않은 칸
-     * - 나머지는 Reading 과 같은 단위, 값이 없으면 null
-     * 센서 값이 한 칸도 없거나 칸이 너무 많으면 null(묶음 없음).
+     * - lux·move·peak·face 는 Reading 과 같은 단위, 값이 없으면 null
+     * - 소리 특징(판정에 쓰인 숫자 그대로 — 소리 자체가 아니다). 화면이 켜져 있던 칸은 null:
+     *     rms 평균 소리 크기 × 1,000,000 · rms_sd 크기의 표준편차 × 1,000,000 · speech 말소리 비율 × 1,000
+     *     breath_ms 숨 주기(ms, 안 잡혔으면 null) · breath_cv 숨 간격 변동계수 × 1,000(숨이 안 잡혔으면 null)
+     *   마이크 감도가 기종마다 달라 rms 는 기종 사이에 그대로 비교할 수 없다.
+     * 칸이 없거나 너무 많으면 null(묶음 없음). 센서가 없는 폰은 센서 배열이 전부 null 이다.
      */
     static String seriesJson(List<Epoch> epochs, Map<Long, Reading> readings) {
         int n = epochs.size();
-        if (n == 0 || n > MAX_SERIES_EPOCHS || readings.isEmpty()) return null;
+        if (n == 0 || n > MAX_SERIES_EPOCHS) return null;
         long start = epochs.get(0).endMs;
         StringBuilder t = new StringBuilder(), phase = new StringBuilder(), lux = new StringBuilder(),
-            move = new StringBuilder(), peak = new StringBuilder(), face = new StringBuilder();
-        boolean any = false;
+            move = new StringBuilder(), peak = new StringBuilder(), face = new StringBuilder(),
+            rms = new StringBuilder(), rmsSd = new StringBuilder(), speech = new StringBuilder(),
+            breathMs = new StringBuilder(), breathCv = new StringBuilder();
         for (int i = 0; i < n; i++) {
             Epoch e = epochs.get(i);
             Reading r = readings.get(e.endMs);
-            if (r != null && !r.isEmpty()) any = true;
             String sep = i == 0 ? "" : ",";
             t.append(sep).append(Math.round((e.endMs - start) / 1000.0));
             phase.append(sep).append(e.isScreenOnFill() ? -1 : e.phase);
@@ -170,10 +174,18 @@ final class SensorEpoch {
             move.append(sep).append(r == null || r.move == null ? "null" : r.move.toString());
             peak.append(sep).append(r == null || r.peak == null ? "null" : r.peak.toString());
             face.append(sep).append(r == null || r.face == null ? "null" : r.face.toString());
+            boolean fill = e.isScreenOnFill();
+            boolean breath = !fill && e.breathPeriodS > 0f;
+            rms.append(sep).append(fill ? "null" : String.valueOf(clamp(Math.round(e.meanRms * 1e6), 0, 1_000_000)));
+            rmsSd.append(sep).append(fill ? "null"
+                : String.valueOf(clamp(Math.round(Math.sqrt(Math.max(0f, e.rmsVariance)) * 1e6), 0, 1_000_000)));
+            speech.append(sep).append(fill ? "null" : String.valueOf(clamp(Math.round(e.externalAudioFraction * 1000.0), 0, 1000)));
+            breathMs.append(sep).append(breath ? String.valueOf(clamp(Math.round(e.breathPeriodS * 1000.0), 0, 20_000)) : "null");
+            breathCv.append(sep).append(breath ? String.valueOf(clamp(Math.round(e.breathPeriodCv * 1000.0), 0, 10_000)) : "null");
         }
-        if (!any) return null;
         return "{\"v\":" + SERIES_VERSION + ",\"start_ms\":" + start
             + ",\"t\":[" + t + "],\"phase\":[" + phase + "],\"lux\":[" + lux + "],\"move\":[" + move
-            + "],\"peak\":[" + peak + "],\"face\":[" + face + "]}";
+            + "],\"peak\":[" + peak + "],\"face\":[" + face + "],\"rms\":[" + rms + "],\"rms_sd\":[" + rmsSd
+            + "],\"speech\":[" + speech + "],\"breath_ms\":[" + breathMs + "],\"breath_cv\":[" + breathCv + "]}";
     }
 }

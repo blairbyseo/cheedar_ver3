@@ -33,6 +33,15 @@ _SENSOR_SERIES_ARRAYS = {
     "peak": (0, 100_000, True),
     "face": (-100, 100, True),
 }
+# v2(2026-12-01)부터 함께 오는 소리 특징 — 판정에 쓰인 숫자이지 소리가 아니다. 화면 켜진 칸은 null.
+# rms 평균 크기×1e6 · rms_sd 크기 표준편차×1e6 · speech 말소리 비율×1000 · breath_ms 숨 주기(ms) · breath_cv 숨 간격 변동×1000
+_SENSOR_SERIES_SOUND_ARRAYS = {
+    "rms": (0, 1_000_000, True),
+    "rms_sd": (0, 1_000_000, True),
+    "speech": (0, 1_000, True),
+    "breath_ms": (0, 20_000, True),
+    "breath_cv": (0, 10_000, True),
+}
 
 
 def clean_sensor_series(v: object) -> dict | None:
@@ -40,14 +49,18 @@ def clean_sensor_series(v: object) -> dict | None:
 
     여기서 오류를 내면 그 밤의 수면 기록까지 통째로 거절되므로, 오류 대신 버린다.
     """
-    if not isinstance(v, dict) or v.get("v") != 1:
+    if not isinstance(v, dict) or v.get("v") not in (1, 2):
         return None
+    version = v["v"]
     start = v.get("start_ms")
     if not isinstance(start, int) or isinstance(start, bool) or start <= 0:
         return None
-    out: dict = {"v": 1, "start_ms": start}
+    out: dict = {"v": version, "start_ms": start}
     length: int | None = None
-    for key, (lo, hi, nullable) in _SENSOR_SERIES_ARRAYS.items():
+    arrays = dict(_SENSOR_SERIES_ARRAYS)
+    if version >= 2:
+        arrays.update(_SENSOR_SERIES_SOUND_ARRAYS)
+    for key, (lo, hi, nullable) in arrays.items():
         arr = v.get(key)
         if not isinstance(arr, list) or not 0 < len(arr) <= SENSOR_SERIES_MAX_EPOCHS:
             return None

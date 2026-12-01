@@ -259,3 +259,43 @@ def test_sleep_bad_sensor_series_dropped_but_night_saved(client, db_session, mon
     row = session.query(DailySleep).filter_by(user_id=user.id).one()
     assert row.asleep_minutes == 400
     assert row.sensor_series is None
+
+
+def _series_v2(**over):
+    base = _series(
+        v=2,
+        rms=[None, 10000, 3000],
+        rms_sd=[None, 2000, 1000],
+        speech=[None, 250, 0],
+        breath_ms=[None, 4000, None],
+        breath_cv=[None, 200, None],
+    )
+    base.update(over)
+    return base
+
+
+def test_sleep_sensor_series_v2_keeps_sound_features(client, db_session, monkeypatch):
+    session, user = db_session
+    monkeypatch.setattr("app.routers.health.kst_today", lambda: date(2026, 10, 19))
+
+    assert _post_night(client, _series_v2()).status_code == 200
+    row = session.query(DailySleep).filter_by(user_id=user.id).one()
+    assert row.sensor_series == _series_v2()
+    assert row.sensor_series["breath_ms"] == [None, 4000, None]
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {k: v for k, v in _series_v2().items() if k != "rms"},  # v2 인데 소리 배열이 빠짐
+        _series_v2(speech=[None, 1001, 0]),  # 범위 밖
+        _series_v2(breath_ms=[None, 4000]),  # 길이가 다름
+    ],
+)
+def test_sleep_bad_sensor_series_v2_dropped_but_night_saved(client, db_session, monkeypatch, bad):
+    session, user = db_session
+    monkeypatch.setattr("app.routers.health.kst_today", lambda: date(2026, 10, 19))
+
+    assert _post_night(client, bad).status_code == 200
+    row = session.query(DailySleep).filter_by(user_id=user.id).one()
+    assert row.asleep_minutes == 400 and row.sensor_series is None
