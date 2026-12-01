@@ -261,7 +261,7 @@ export default function HealthInvite() {
             </p>
             <div className="mot-actions">
               <button type="button" className="mot-later" onClick={handleWatchNo} disabled={busy}>
-                워치 안 써요
+                아니요
               </button>
               <button type="button" className="mot-submit" onClick={handleWatchAllow} disabled={busy}>
                 {busy ? "켜는 중…" : "허용"}
