@@ -370,10 +370,15 @@ function HealthTab({ userId }) {
   const [data, setData] = useState(null);
   const [error, setError] = useState("");
 
+  const [reference, setReference] = useState(null);
+
   useEffect(() => {
     setData(null);
+    setReference(null);
     setError("");
     api.userHealth(userId, { days }).then(setData).catch((e) => setError(e.message));
+    // 워치 기록은 없어도 되는 참고 자료 — 실패해도 위 표는 그대로 보여준다
+    api.userReferenceSleep(userId, { days }).then(setReference).catch(() => setReference({ sessions: [] }));
   }, [userId, days]);
 
   if (error) return <p className="error-banner">{error}</p>;
@@ -486,6 +491,117 @@ function HealthTab({ userId }) {
             수면 날짜는 일어난 날 기준이에요. 빨간 값은 3시간 미만·12시간 초과로, 측정이 끊겼거나
             깨어 있던 시간이 잠으로 잡혔을 수 있어요. 효율부터 오른쪽 지표는 앱 1.0.18 이상의 소리 측정에서만 나오는
             추정값이에요 — 숨 감지가 낮은 밤은 호흡수·무호흡·렘을 믿기 어려워요.
+          </p>
+          <ReferenceSleep reference={reference} phoneDays={data.days} />
+        </>
+      )}
+    </div>
+  );
+}
+
+// 워치(건강 앱) 수면 기록 — 소리 측정과 같은 밤을 비교하기 위한 참고 기록. 관리자 화면에만 있다.
+const STAGE_COLORS = {
+  awake: "#e8a33d",
+  inBed: "#e8a33d",
+  light: "#9db8e8",
+  asleep: "#9db8e8",
+  deep: "#34508f",
+  rem: "#a57fd6",
+};
+const DEVICE_LABELS = { watch: "워치", phone: "휴대폰", ring: "반지", fitnessBand: "밴드" };
+
+function StageBar({ session }) {
+  const total = (new Date(session.end_at) - new Date(session.start_at)) / 1000;
+  if (!session.stages.length || !(total > 0)) return <span className="health-missing">단계 없음</span>;
+  return (
+    <div className="stage-bar" title="주황 깸 · 하늘 얕은 잠 · 남색 깊은 잠 · 보라 렘">
+      {session.stages.map((st, i) => (
+        <span
+          key={i}
+          style={{
+            left: `${(st.s / total) * 100}%`,
+            width: `${((st.e - st.s) / total) * 100}%`,
+            background: STAGE_COLORS[st.st] || "#ccc",
+          }}
+        />
+      ))}
+    </div>
+  );
+}
+
+function ReferenceSleep({ reference, phoneDays }) {
+  if (!reference) return null;
+  const phoneByDay = new Map(phoneDays.map((d) => [d.day, d]));
+  return (
+    <div className="reference-sleep">
+      <h4 className="reference-sleep-title">워치 수면 기록 (참고 · 관리자 전용)</h4>
+      {reference.sessions.length === 0 ? (
+        <p className="muted">
+          이 기간에 받은 워치 수면 기록이 없어요. 회원이 앱 설정에서 '워치 수면 기록 보내기'를 켜야 들어와요.
+        </p>
+      ) : (
+        <>
+          <div className="table-wrap table-scroll">
+            <table className="data-table health-table sleep-table">
+              <thead>
+                <tr>
+                  <th>날짜</th>
+                  <th>기기</th>
+                  <th>잠든 시각</th>
+                  <th>일어난 시각</th>
+                  <th className="num">잔 시간</th>
+                  <th className="num">깊은</th>
+                  <th className="num">얕은</th>
+                  <th className="num">렘</th>
+                  <th className="num">깬 시간</th>
+                  <th>단계 흐름</th>
+                  <th className="num">폰 마이크 잔 시간</th>
+                  <th className="num">차이</th>
+                </tr>
+              </thead>
+              <tbody>
+                {reference.sessions.map((s) => {
+                  const phone = phoneByDay.get(s.day);
+                  const phoneMin = phone?.sleep_source === "phone_mic" ? phone.asleep_minutes : null;
+                  const diff = phoneMin == null ? null : phoneMin - s.asleep_minutes;
+                  return (
+                    <tr key={s.id}>
+                      <td>{fmtDay(s.day)}</td>
+                      <td className="health-source" title={s.source_name || undefined}>
+                        {DEVICE_LABELS[s.device_type] || s.device_type || s.source_name || ""}
+                      </td>
+                      <td>{fmtClock(s.start_at)}</td>
+                      <td>{fmtClock(s.end_at)}</td>
+                      <td className="num cell-strong">{fmtMinutes(s.asleep_minutes)}</td>
+                      {s.has_stages ? (
+                        <>
+                          <td className="num">{fmtMinutes(s.deep_minutes)}</td>
+                          <td className="num">{fmtMinutes(s.light_minutes)}</td>
+                          <td className="num">{fmtMinutes(s.rem_minutes)}</td>
+                          <td className="num">{s.awake_minutes}분</td>
+                        </>
+                      ) : (
+                        <td colSpan={4} className="health-missing num" />
+                      )}
+                      <td className="stage-bar-cell">
+                        <StageBar session={s} />
+                      </td>
+                      <td className="num">
+                        {phoneMin == null ? <span className="health-missing">—</span> : fmtMinutes(phoneMin)}
+                      </td>
+                      <td className="num">
+                        {diff == null ? "" : `${diff > 0 ? "+" : ""}${diff}분`}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+          <p className="muted health-note">
+            워치(건강 앱)가 기록한 수면을 단계 구간째 받은 참고 기록이에요. 회원 화면·채팅·리포트에는 쓰이지 않아요.
+            한 줄이 건강 앱의 수면 기록 하나라 낮잠도 따로 나와요. '차이'는 같은 날(일어난 날) 폰 마이크 잔 시간 − 워치
+            잔 시간이에요. 워치 단계도 추정값이라 정답이 아니라 비교 기준이에요.
           </p>
         </>
       )}

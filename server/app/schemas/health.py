@@ -1,7 +1,8 @@
 from datetime import date as DateType
 from datetime import datetime
+from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 
 class DailyStepsIn(BaseModel):
@@ -19,6 +20,49 @@ class StepsSyncIn(BaseModel):
 class StepsSyncOut(BaseModel):
     saved: int
     latest_day: DateType | None = None
+
+
+SENSOR_SERIES_MAX_EPOCHS = 2_000  # 앱(SensorEpoch.MAX_SERIES_EPOCHS)과 같은 한도. 12시간 = 1,440칸
+# 칸별 배열과 허용 범위. phase: -1 화면 켜짐(안 잼) · 0 깸 · 1 얕은 잠 · 2 깊은 잠 · 3 렘(소리 판정, 다듬기 전)
+# lux: 평균 밝기 · move/peak: 움직임 RMS/최대(mm/s²) · face: 폰 자세(+100 화면 위, -100 엎어짐)
+_SENSOR_SERIES_ARRAYS = {
+    "t": (0, 48 * 3600, False),
+    "phase": (-1, 3, False),
+    "lux": (0, 100_000, True),
+    "move": (0, 100_000, True),
+    "peak": (0, 100_000, True),
+    "face": (-100, 100, True),
+}
+
+
+def clean_sensor_series(v: object) -> dict | None:
+    """앱이 보낸 센서 묶음을 확인한다. 조금이라도 형식이 다르면 None(저장 안 함).
+
+    여기서 오류를 내면 그 밤의 수면 기록까지 통째로 거절되므로, 오류 대신 버린다.
+    """
+    if not isinstance(v, dict) or v.get("v") != 1:
+        return None
+    start = v.get("start_ms")
+    if not isinstance(start, int) or isinstance(start, bool) or start <= 0:
+        return None
+    out: dict = {"v": 1, "start_ms": start}
+    length: int | None = None
+    for key, (lo, hi, nullable) in _SENSOR_SERIES_ARRAYS.items():
+        arr = v.get(key)
+        if not isinstance(arr, list) or not 0 < len(arr) <= SENSOR_SERIES_MAX_EPOCHS:
+            return None
+        if length is None:
+            length = len(arr)
+        elif len(arr) != length:
+            return None
+        for x in arr:
+            if x is None:
+                if not nullable:
+                    return None
+            elif not isinstance(x, int) or isinstance(x, bool) or not lo <= x <= hi:
+                return None
+        out[key] = arr
+    return out
 
 
 class SleepNightIn(BaseModel):
@@ -39,6 +83,13 @@ class SleepNightIn(BaseModel):
     breathing_detected_pct: int | None = Field(default=None, ge=0, le=100)
     apnea_count: int | None = Field(default=None, ge=0, le=10_000)
     hypopnea_count: int | None = Field(default=None, ge=0, le=10_000)
+    # 30초 칸별 밝기·움직임 센서 기록(기록 전용, 선택) — 형식이 어긋나면 이 값만 버리고 수면은 저장한다
+    sensor_series: dict | None = None
+
+    @field_validator("sensor_series", mode="before")
+    @classmethod
+    def _clean_sensor_series(cls, v: object) -> dict | None:
+        return clean_sensor_series(v)
 
 
 SLEEP_DETAIL_FIELDS = (
@@ -58,6 +109,37 @@ SLEEP_DETAIL_FIELDS = (
 class SleepSyncIn(BaseModel):
     source: str = Field(default="health_connect", max_length=32)
     nights: list[SleepNightIn] = Field(min_length=1, max_length=31)
+
+
+# ── 워치 등 건강 앱의 수면 기록(단계 구간 포함) — 참고 보관용, 관리자 화면에서만 본다 ──
+
+SleepStageName = Literal["awake", "light", "deep", "rem", "asleep", "inBed"]
+
+
+class SleepStageIn(BaseModel):
+    start: datetime
+    end: datetime
+    stage: SleepStageName
+
+
+class SleepReferenceSessionIn(BaseModel):
+    """건강 앱의 수면 기록 하나. day 는 일어난 날짜(기기 날짜)."""
+
+    day: DateType
+    start: datetime
+    end: datetime
+    source_name: str | None = Field(default=None, max_length=128)
+    device_type: str | None = Field(default=None, max_length=32)
+    stages: list[SleepStageIn] = Field(default_factory=list, max_length=2_000)
+
+
+class SleepReferenceSyncIn(BaseModel):
+    source: str = Field(default="health_connect", max_length=32)
+    sessions: list[SleepReferenceSessionIn] = Field(min_length=1, max_length=100)
+
+
+class SleepReferenceSyncOut(BaseModel):
+    saved: int
 
 
 class HealthStatusOut(BaseModel):

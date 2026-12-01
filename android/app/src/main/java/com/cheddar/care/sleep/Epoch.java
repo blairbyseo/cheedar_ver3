@@ -48,9 +48,9 @@ public final class Epoch {
         return endMs + "," + phase + "," + meanRms + "," + rmsVariance + "," + externalAudioFraction + "," + breathPeriodS;
     }
 
-    /** 파일 한 줄 → Epoch. 깨진 줄(앱이 쓰다 꺼진 마지막 줄 등)·사건 줄("E,…")은 null. */
+    /** 파일 한 줄 → Epoch. 깨진 줄(앱이 쓰다 꺼진 마지막 줄 등)·사건 줄("E,…")·센서 줄("S,…")은 null. */
     public static Epoch fromLine(String line) {
-        if (line == null) return null;
+        if (line == null || line.startsWith("E,") || line.startsWith("S,")) return null;
         String[] p = line.trim().split(",");
         if (p.length != 5 && p.length != 6) return null;
         try {

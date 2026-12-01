@@ -144,6 +144,8 @@ async function doUpload() {
           breathing_detected_pct: n.breathing_detected_pct,
           apnea_count: n.apnea_count,
           hypopnea_count: n.hypopnea_count,
+          // 2026-11-30 밝기·움직임 센서 기록(판정에는 안 씀) — 센서 없는 폰·예전 결과엔 없음
+          sensor_series: n.sensor_series,
         })),
       }),
     });

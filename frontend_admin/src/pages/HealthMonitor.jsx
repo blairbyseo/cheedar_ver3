@@ -325,6 +325,7 @@ function SleepView({ data }) {
               <th>수면 출처</th>
               <th className="num">평균 수면</th>
               <th className="num">이상 수면값</th>
+              <th className="num" title="그날 워치(건강 앱) 수면 기록이 들어온 회원 수">워치 기록</th>
               <th className="num" title="아래 지표가 있는 기록 수(앱 1.0.18+ 소리 측정)">지표 있는 기록</th>
               <th className="num">평균 효율</th>
               <th className="num">깊은</th>
@@ -345,6 +346,7 @@ function SleepView({ data }) {
                 <td><SourceChips bySource={d.sleep_by_source} /></td>
                 <td className="num">{fmtMinutes(d.avg_asleep_minutes)}</td>
                 <td className={`num${d.odd_sleep_count ? " health-odd" : ""}`}>{d.odd_sleep_count || "—"}</td>
+                <td className="num">{d.watch_users || "—"}</td>
                 <td className="num">{d.sleep_detail_users || "—"}</td>
                 <td className="num">{dash(d.avg_sleep_efficiency, "%")}</td>
                 <td className="num">{d.avg_deep_minutes == null ? "—" : fmtMinutes(d.avg_deep_minutes)}</td>
@@ -367,6 +369,8 @@ function SleepView({ data }) {
         추정값이에요(실제 사람으로 검증 전). <b>숨 감지</b>가 낮으면 호흡수·무호흡·렘은 믿기 어려워요. 이상 수면값은
         3시간 미만이거나 12시간을 넘는 기록 수예요.
       </p>
+
+      <SleepCompare rows={data.sleep_compare || []} onOpen={(id) => navigate(`/users/${id}`)} />
 
       <div className="hm-users-head">
         <h2 className="dashboard-section-title">회원별 최근 밤</h2>
@@ -427,6 +431,128 @@ function SleepView({ data }) {
         수면 데이터를 한 번이라도 보낸 회원만 나와요. 자동 기록을 켰는지는 폰에만 저장돼서 서버는 알 수 없어요. 가장 오래
         끊긴 회원이 위에 있고, 줄을 누르면 회원 상세의 걸음·수면 탭에서 밤마다 볼 수 있어요.
       </p>
+    </>
+  );
+}
+
+// ───────── 폰 마이크 ↔ 워치 (같은 밤) ─────────
+// 워치 기록이 있는 밤만. 폰 마이크 측정이 잘 되고 있는지 워치와 견주어 보는 표.
+
+const DEVICE_LABELS = { watch: "워치", phone: "휴대폰", ring: "반지", fitnessBand: "밴드" };
+
+function minutesOfDay(value) {
+  // 두 시각의 차이(분)만 필요하므로 절대 시각(ms)으로 비교한다
+  return value ? Math.round(new Date(value).getTime() / 60000) : null;
+}
+
+function Diff({ phone, watch, warnOver }) {
+  if (phone == null || watch == null) return <span className="health-missing">—</span>;
+  const d = phone - watch;
+  const text = `${d > 0 ? "+" : ""}${d}분`;
+  return <span className={Math.abs(d) > warnOver ? "health-odd" : undefined}>{text}</span>;
+}
+
+function Pair({ phone, watch, fmt = fmtMinutes }) {
+  return (
+    <>
+      <td className="num">{phone == null ? <span className="health-missing">—</span> : fmt(phone)}</td>
+      <td className="num hm-watch">{watch == null ? <span className="health-missing">—</span> : fmt(watch)}</td>
+    </>
+  );
+}
+
+function SleepCompare({ rows, onOpen }) {
+  const both = rows.filter((r) => r.phone_asleep_minutes != null);
+  const meanAbs = both.length
+    ? Math.round(
+        both.reduce((sum, r) => sum + Math.abs(r.phone_asleep_minutes - r.watch_asleep_minutes), 0) / both.length,
+      )
+    : null;
+  return (
+    <>
+      <h2 className="dashboard-section-title">폰 마이크 ↔ 워치 (같은 밤)</h2>
+      {rows.length === 0 ? (
+        <p className="muted health-note">
+          이 기간에 받은 워치 수면 기록이 없어요. 회원이 앱에서 워치 수면 기록 보내기를 허용하면 여기에 나와요.
+        </p>
+      ) : (
+        <>
+          <p className="muted health-note">
+            워치 기록이 있는 밤 {rows.length}개 · 폰 마이크와 둘 다 있는 밤 {both.length}개
+            {meanAbs != null && ` · 잔 시간 차이 평균 ${meanAbs}분`}
+          </p>
+          <div className="table-wrap table-scroll">
+            <table className="data-table health-table sleep-table">
+              <thead>
+                <tr>
+                  <th rowSpan={2}>회원</th>
+                  <th rowSpan={2}>날짜</th>
+                  <th rowSpan={2}>기기</th>
+                  <th colSpan={3} className="hm-group">잔 시간</th>
+                  <th colSpan={3} className="hm-group">잠든 시각</th>
+                  <th colSpan={3} className="hm-group">일어난 시각</th>
+                  <th colSpan={2} className="hm-group">깊은</th>
+                  <th colSpan={2} className="hm-group">얕은</th>
+                  <th colSpan={2} className="hm-group">렘</th>
+                  <th colSpan={2} className="hm-group">깬 시간</th>
+                </tr>
+                <tr>
+                  {["잔", "잠든", "일어난"].map((k) => (
+                    <FragmentHead key={k} withDiff />
+                  ))}
+                  {["깊은", "얕은", "렘", "깬"].map((k) => (
+                    <FragmentHead key={k} />
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((r) => (
+                  <tr key={`${r.id}-${r.day}`} className="row-clickable" onClick={() => onOpen(r.id)}>
+                    <MemberCell u={r} />
+                    <td>{fmtDay(r.day)}</td>
+                    <td className="health-source">{DEVICE_LABELS[r.device_type] || r.device_type || ""}</td>
+                    <Pair phone={r.phone_asleep_minutes} watch={r.watch_asleep_minutes} />
+                    <td className="num">
+                      <Diff phone={r.phone_asleep_minutes} watch={r.watch_asleep_minutes} warnOver={60} />
+                    </td>
+                    <Pair phone={r.phone_bed_start} watch={r.watch_start_at} fmt={fmtClock} />
+                    <td className="num">
+                      <Diff phone={minutesOfDay(r.phone_bed_start)} watch={minutesOfDay(r.watch_start_at)} warnOver={30} />
+                    </td>
+                    <Pair phone={r.phone_wake_end} watch={r.watch_end_at} fmt={fmtClock} />
+                    <td className="num">
+                      <Diff phone={minutesOfDay(r.phone_wake_end)} watch={minutesOfDay(r.watch_end_at)} warnOver={30} />
+                    </td>
+                    <Pair phone={r.phone_deep_minutes} watch={r.watch_has_stages ? r.watch_deep_minutes : null} />
+                    <Pair phone={r.phone_light_minutes} watch={r.watch_has_stages ? r.watch_light_minutes : null} />
+                    <Pair phone={r.phone_rem_minutes} watch={r.watch_has_stages ? r.watch_rem_minutes : null} />
+                    <Pair
+                      phone={r.phone_awake_minutes}
+                      watch={r.watch_has_stages ? r.watch_awake_minutes : null}
+                      fmt={(m) => `${m}분`}
+                    />
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <p className="muted health-note">
+            '폰'은 폰 마이크 측정, '워치'는 워치(건강 앱) 기록이에요. 차이 = 폰 − 워치. 잔 시간이 1시간, 잠든·일어난 시각이
+            30분 넘게 다르면 빨갛게 표시해요. 워치 값도 추정값이라 정답은 아니고, 폰 측정이 크게 어긋나는 밤을 찾는
+            용도예요. 그날 워치 기록이 여럿이면(낮잠 등) 가장 오래 잔 것 하나만 나와요. 단계 흐름은 회원 상세에서 볼 수 있어요.
+          </p>
+        </>
+      )}
+    </>
+  );
+}
+
+function FragmentHead({ withDiff }) {
+  return (
+    <>
+      <th className="num">폰</th>
+      <th className="num hm-watch">워치</th>
+      {withDiff && <th className="num">차이</th>}
     </>
   );
 }

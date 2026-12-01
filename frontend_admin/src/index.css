@@ -888,6 +888,15 @@ button { font-family: inherit; cursor: pointer; }
 .health-missing { color: var(--muted-light); }
 .health-odd { color: var(--danger); font-weight: 600; }
 .health-note { margin-top: 12px; font-size: 13px; }
+/* 워치 수면 기록(참고) — 회원 상세 건강 탭 아래 */
+.reference-sleep { margin-top: 28px; }
+.reference-sleep-title { margin: 0 0 10px; font-size: 15px; }
+.stage-bar-cell { min-width: 220px; }
+.stage-bar { position: relative; height: 14px; border-radius: 4px; background: #eef0f3; overflow: hidden; }
+.stage-bar span { position: absolute; top: 0; bottom: 0; }
+/* 수면 탭 비교 표 — 워치 칸을 옅게 칠해 폰 칸과 구분 */
+.hm-watch { background: #fff8ec; }
+.hm-group { text-align: center; border-bottom: 1px solid var(--border); }
 
 /* --- 건강 데이터 모니터링 페이지 ------------------------------------------- */
 .hm-chips { display: inline-flex; gap: 4px; flex-wrap: wrap; }

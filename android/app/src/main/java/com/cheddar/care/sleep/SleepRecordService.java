@@ -42,6 +42,7 @@ import java.time.ZoneId;
  *   (알림으로 잠금화면만 켜진 것은 쓰는 게 아니므로 계속 잰다 — 2026-11-25)
  * - 아침 첫 잠금 해제(5시 이후·3시간 넘게 잰 뒤) 또는 오전 9시 이후 → 그 밤 측정 끝, 결과 계산
  * 읽은 소리는 다음 읽기에 덮어써져 어디에도 남지 않는다. 남는 건 30초 판정뿐.
+ * 마이크로 재는 동안 밝기·움직임 센서 값도 30초마다 함께 적는다(SleepSensors — 기록만, 판정에는 안 씀).
  *
  * 왜 계속 떠 있나: Android 14 이상은 백그라운드에서 마이크 서비스를 '새로 시작'하지 못하게 한다.
  * 앱 화면에서 켠 서비스가 살아 있으면 밤에 다시 마이크를 쓸 수 있다. 시스템이 서비스를 죽이거나
@@ -83,6 +84,7 @@ public class SleepRecordService extends Service {
     private long sessionStartMs;
     private long pausedAtMs;               // 화면이 켜져 멈춘 시각(0 = 멈춤 아님)
     private BroadcastReceiver screenReceiver;
+    private SleepSensors sensors;          // 밝기·움직임 기록(판정에는 안 씀) — 마이크로 재는 동안만 켠다
 
     private SleepSessionStore store() {
         return SleepSessionStore.get(this);
@@ -272,6 +274,8 @@ public class SleepRecordService extends Service {
         main.postDelayed(hardEnd, Math.max(0, SleepAuto.hardEndMs(sessionStartMs, zone()) - System.currentTimeMillis()));
         refreshNotification();
 
+        if (sensors == null) sensors = new SleepSensors(this);
+        sensors.start();
         worker = new Thread(this::recordLoop, "cheddar-sleep-rec");
         worker.start();
     }
@@ -329,7 +333,11 @@ public class SleepRecordService extends Service {
                 }
 
                 Epoch e = analyzer.process(frame, System.currentTimeMillis());
-                if (e != null) store().appendEpoch(e);
+                if (e != null) {
+                    store().appendEpoch(e);
+                    SleepSensors s = sensors;
+                    if (s != null) store().appendSensor(e.endMs, s.take());
+                }
                 for (long[] ev : analyzer.drainEvents()) store().appendEvent(ev[0], (int) ev[1], ev[2]);
             }
             reason = stopRequested ? stopReason : StopReason.MIC_FAILED;
@@ -349,6 +357,7 @@ public class SleepRecordService extends Service {
     private void onMicStopped(StopReason reason) {
         recording = false;
         main.removeCallbacks(hardEnd);
+        if (sensors != null) sensors.stop();
         if (wakeLock != null && wakeLock.isHeld()) wakeLock.release();
 
         if (reason == StopReason.MIC_FAILED) {
@@ -431,6 +440,7 @@ public class SleepRecordService extends Service {
         }
         unregisterScreenReceiver();
         main.removeCallbacks(hardEnd);
+        if (sensors != null) sensors.stop();
         if (wakeLock != null && wakeLock.isHeld()) wakeLock.release();
         running = false;
         recording = false;

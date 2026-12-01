@@ -23,6 +23,8 @@ import {
   isHealthSyncEnabled,
   setHealthSyncEnabled,
   connectHealth,
+  isWatchSleepEnabled,
+  setWatchSleep,
   connectedMessage,
   stepsNeedReconnect,
 } from "../health/healthData";
@@ -258,6 +260,39 @@ function Settings({ onReplayTutorial }) {
       setSleepMessage("변경하지 못했어요. 잠시 후 다시 시도해 주세요.");
     } finally {
       setSleepBusy(false);
+    }
+  }
+
+  // 워치 수면 기록 보내기 — 휴대폰 소리 측정과 비교하는 연구용(선택). 화면에는 결과를 보여주지 않는다.
+  const [watchSleepOn, setWatchSleepOn] = useState(() => isWatchSleepEnabled());
+  const [watchSleepBusy, setWatchSleepBusy] = useState(false);
+  const [watchSleepMessage, setWatchSleepMessage] = useState("");
+
+  async function handleWatchSleep() {
+    if (watchSleepBusy) return;
+    const next = !watchSleepOn;
+    setWatchSleepBusy(true);
+    setWatchSleepMessage("");
+    try {
+      const { status, saved } = await setWatchSleep(next);
+      if (status === "unavailable") {
+        setWatchSleepMessage("이 기기에서는 헬스 커넥트를 쓸 수 없어요. 헬스 커넥트 앱을 설치하거나 업데이트해 주세요.");
+      } else if (status === "denied") {
+        setWatchSleepMessage("수면 읽기 권한이 필요해요. 헬스 커넥트 → 앱 권한 → Cheddar 에서 수면을 허용해 주세요.");
+      } else if (status === "on") {
+        setWatchSleepOn(true);
+        setWatchSleepMessage(
+          saved > 0
+            ? `연결됐어요. 최근 수면 기록 ${saved}개를 보냈어요.`
+            : "연결됐어요. 아직 넘어온 수면 기록이 없어요 — 삼성 헬스 설정에서 헬스 커넥트 동기화(수면)가 켜져 있는지 확인해 주세요.",
+        );
+      } else {
+        setWatchSleepOn(false);
+      }
+    } catch {
+      setWatchSleepMessage("변경하지 못했어요. 잠시 후 다시 시도해 주세요.");
+    } finally {
+      setWatchSleepBusy(false);
     }
   }
 
@@ -780,6 +815,26 @@ function Settings({ onReplayTutorial }) {
               />
             </div>
           )}
+          <div className="notification-row">
+            <div className="notification-row-info">
+              <p className="notification-row-title">워치 수면 기록 보내기</p>
+              <p className="notification-row-desc">
+                워치로 잰 수면 기록(잠든·일어난 시각, 수면 단계)을 헬스 커넥트에서 읽어 보내요.
+                수면 측정을 더 정확하게 만드는 연구에만 쓰고, 앱 화면이나 대화에는 쓰지 않아요
+              </p>
+              {watchSleepMessage && (
+                <p className="notification-row-desc" style={{ color: "#7A756B", marginTop: 6 }}>
+                  {watchSleepMessage}
+                </p>
+              )}
+            </div>
+            <ToggleSwitch
+              isOn={watchSleepOn}
+              onClick={handleWatchSleep}
+              disabled={watchSleepBusy}
+              label="워치 수면 기록 보내기"
+            />
+          </div>
           <div className="notification-row">
             <div className="notification-row-info">
               <p className="notification-row-title">데이터가 안 보일 때</p>

@@ -10,6 +10,7 @@ from app.models.meal_analysis_log import MealAnalysisLog
 from app.models.motivation import MotivationCheck
 from app.models.points import PointHistory
 from app.models.reward import KIND_FINAL_LEVEL, RewardClaim, RewardClaimStatus
+from app.models.sleep_reference import SleepReferenceSession
 from app.models.safety import RiskLevel, SafetyEvent
 from app.models.telemetry import PageTimeLog, UserFlowLog
 from app.models.survey import (
@@ -27,6 +28,7 @@ __all__ = [
     "MotivationCheck",
     "DailySteps",
     "DailySleep",
+    "SleepReferenceSession",
     "Meal",
     "MealType",
     "MealAnalysisLog",

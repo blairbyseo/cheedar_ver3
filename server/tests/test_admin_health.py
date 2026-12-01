@@ -16,6 +16,7 @@ from app.models.daily_steps import DailySteps
 from app.models.meal import Meal
 from app.models.points import PointHistory
 from app.models.safety import SafetyEvent
+from app.models.sleep_reference import SleepReferenceSession
 from app.models.user import User
 
 TODAY = date(2026, 11, 9)
@@ -38,6 +39,7 @@ def db_session():
             User.__table__,
             DailySteps.__table__,
             DailySleep.__table__,
+            SleepReferenceSession.__table__,
             Meal.__table__,
             ChatMessage.__table__,
             PointHistory.__table__,
@@ -255,3 +257,40 @@ def test_sleep_detail_metrics_in_admin_views(client, db_session):
     assert users["a"]["last_rem_minutes"] == 60
     assert users["a"]["last_asleep_minutes"] == 390
     assert users["b"]["last_deep_minutes"] is None
+
+
+def test_health_overview_compares_watch_and_phone_same_night(client, db_session):
+    session, a, b = db_session
+
+    def _watch(user, day, start_h, hours, stages):
+        start = datetime(2026, 11, 8, start_h, 0, tzinfo=timezone.utc)
+        return SleepReferenceSession(
+            user_id=user.id, day=day, start_at=start, end_at=start + timedelta(hours=hours),
+            source="health_connect", device_type="watch", stages=stages,
+        )
+
+    night = [
+        {"s": 0, "e": 600, "st": "awake"},
+        {"s": 600, "e": 18600, "st": "light"},
+        {"s": 18600, "e": 22200, "st": "deep"},
+        {"s": 22200, "e": 25200, "st": "rem"},
+    ]
+    session.add_all(
+        [
+            _sleep(a, TODAY, 430),                       # a: 폰 마이크 + 워치 둘 다
+            _watch(a, TODAY, 15, 7, night),
+            _watch(a, TODAY, 3, 1, []),                  # 같은 날 낮잠 — 긴 쪽(밤잠)만 쓴다
+            _watch(b, TODAY, 15, 7, night),              # b: 워치만
+            _sleep(b, TODAY, 400, source="health_connect"),  # 폰 마이크가 아니면 비교에서 빈칸
+        ]
+    )
+    session.commit()
+
+    data = client.get("/api/admin/health/overview?days=7").json()
+    assert data["daily"][0]["watch_users"] == 2
+    rows = {r["user_id"]: r for r in data["sleep_compare"]}
+    assert set(rows) == {"a", "b"}
+    assert rows["a"]["watch_asleep_minutes"] == 410
+    assert rows["a"]["watch_deep_minutes"] == 60 and rows["a"]["watch_awake_minutes"] == 10
+    assert rows["a"]["phone_asleep_minutes"] == 430
+    assert rows["b"]["phone_asleep_minutes"] is None

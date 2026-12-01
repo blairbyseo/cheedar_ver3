@@ -11,7 +11,9 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.time.ZoneId;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -24,6 +26,7 @@ import org.json.JSONObject;
  * - 30초 판정 기록: filesDir/sleep/&lt;sessionId&gt;.log — 한 줄씩 덧붙이고 매번 닫는다.
  *   앱이 갑자기 꺼져도 그때까지의 기록은 남는다. 소리는 들어 있지 않다.
  *   무호흡·저호흡 의심 사건도 같은 파일에 "E,가운데시각ms,종류,길이ms" 줄로 덧붙인다(2026-11-27).
+ *   밝기·움직임 센서 값도 같은 파일에 "S,칸끝시각ms,…" 줄로 덧붙인다(2026-11-30, SensorEpoch — 기록 전용).
  * - 측정이 끝나면 바로 요약(NightSummary)을 만들어 '보낼 결과' 목록에 넣고 기록 파일은 지운다.
  *   서버에 보내고 나면 markUploaded 로 목록에서 뺀다.
  *
@@ -124,6 +127,17 @@ public final class SleepSessionStore {
         }
     }
 
+    /** 30초 칸의 밝기·움직임 센서 값 한 줄 저장(기록 전용). 값이 하나도 없으면 적지 않는다. */
+    synchronized void appendSensor(long epochEndMs, SensorEpoch.Reading reading) {
+        String id = prefs.getString(K_SESSION, null);
+        if (id == null || reading == null || reading.isEmpty()) return;
+        try (FileOutputStream out = new FileOutputStream(logFile(id), true)) {
+            out.write((reading.toLine(epochEndMs) + "\n").getBytes(StandardCharsets.UTF_8));
+        } catch (IOException ex) {
+            Log.e(TAG, "센서 값 저장 실패", ex);
+        }
+    }
+
     /**
      * 측정 끝. 기록으로 요약을 만들어 '보낼 결과'에 넣고, 기록 파일을 지우고, 진행 상태를 비운다.
      * normal=false 는 멈춤 버튼 없이 끝난 경우(시스템 종료·마이크 문제).
@@ -134,8 +148,9 @@ public final class SleepSessionStore {
             String id = prefs.getString(K_SESSION, null);
             if (id == null) return null;
             File log = logFile(id);
-            result = NightSummary.compute(id, readEpochs(log), readEvents(log), !normal, ZoneId.systemDefault());
-            if (result != null) addPending(result);
+            List<Epoch> epochs = readEpochs(log);
+            result = NightSummary.compute(id, epochs, readEvents(log), !normal, ZoneId.systemDefault());
+            if (result != null) addPending(result, SensorEpoch.seriesJson(epochs, readSensors(log)));
             if (log.exists() && !log.delete()) Log.w(TAG, "기록 파일 삭제 실패: " + log);
             SharedPreferences.Editor ed = prefs.edit().remove(K_SESSION).remove(K_STARTED).remove(K_EPOCHS);
             // 끊김(마이크 문제·앱 종료)으로 끝난 건 '그 밤 끝'이 아니다 — 같은 밤에 다시 잴 수 있게 둔다
@@ -228,9 +243,18 @@ public final class SleepSessionStore {
         return o;
     }
 
-    private void addPending(NightSummary.Result r) {
+    /** sensorSeries: 그 밤의 30초 칸별 밝기·움직임 묶음(SensorEpoch.seriesJson). 없으면 null. */
+    private void addPending(NightSummary.Result r, String sensorSeries) {
         JSONArray all = pendingNights();
-        all.put(toJson(r));
+        JSONObject night = toJson(r);
+        if (sensorSeries != null) {
+            try {
+                night.put("sensor_series", new JSONObject(sensorSeries));
+            } catch (JSONException ex) {
+                Log.w(TAG, "센서 묶음을 넣지 못함", ex); // 수면 결과는 그대로 보낸다
+            }
+        }
+        all.put(night);
         // 오래 못 보낸 결과가 끝없이 쌓이지 않게 최근 것만 남긴다
         while (all.length() > MAX_PENDING) all.remove(0);
         prefs.edit().putString(K_PENDING, all.toString()).commit();
@@ -264,6 +288,22 @@ public final class SleepSessionStore {
             }
         } catch (IOException ex) {
             Log.e(TAG, "사건 읽기 실패", ex);
+        }
+        return out;
+    }
+
+    /** 센서 줄("S,칸끝시각ms,…") → 칸끝시각별 값. */
+    private static Map<Long, SensorEpoch.Reading> readSensors(File log) {
+        Map<Long, SensorEpoch.Reading> out = new HashMap<>();
+        if (!log.exists()) return out;
+        try (BufferedReader r = new BufferedReader(new FileReader(log))) {
+            String line;
+            while ((line = r.readLine()) != null) {
+                Map.Entry<Long, SensorEpoch.Reading> e = SensorEpoch.Reading.fromLine(line);
+                if (e != null) out.put(e.getKey(), e.getValue());
+            }
+        } catch (IOException ex) {
+            Log.e(TAG, "센서 값 읽기 실패", ex);
         }
         return out;
     }

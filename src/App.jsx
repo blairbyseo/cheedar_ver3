@@ -38,7 +38,7 @@ import { checkRankUp, setRankOwner } from './notifications/rankAlert';
 import { subscribePointsChanged } from './usePoints';
 import { LocalNotifications } from '@capacitor/local-notifications';
 import { checkAppUpdate } from './appUpdate';
-import { syncHealthIfEnabled, isNativeApp } from './health/healthData';
+import { syncHealthIfEnabled, syncWatchSleepIfEnabled, isNativeApp } from './health/healthData';
 import { App as CapApp } from '@capacitor/app';
 import MotivationCheck from './MotivationCheck';
 import HealthInvite from './health/HealthInvite';
@@ -149,6 +149,7 @@ function MainShell() {
   useEffect(() => {
     if (!isNativeApp()) return undefined;
     syncHealthIfEnabled();
+    syncWatchSleepIfEnabled(); // 워치 수면 기록(참고 보관) — 설정에서 켠 사용자만
     // 소리 수면 측정: 못 보낸 결과(밤사이 자동 측정·오프라인·끊긴 측정)를 보내고,
     // '매일 밤 자동 측정'이 재부팅 등으로 꺼져 있으면 다시 켠다(앱이 화면에 있을 때만 가능)
     uploadPendingNights();
@@ -156,6 +157,7 @@ function MainShell() {
     const sub = CapApp.addListener("appStateChange", ({ isActive }) => {
       if (isActive) {
         syncHealthIfEnabled();
+        syncWatchSleepIfEnabled();
         uploadPendingNights();
         ensureAutoSleep();
       }

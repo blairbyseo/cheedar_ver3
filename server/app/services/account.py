@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 from app.models.daily_sleep import DailySleep
 from app.models.daily_steps import DailySteps
 from app.models.meal import Meal
+from app.models.sleep_reference import SleepReferenceSession
 from app.models.user import User
 from app.services import apple as apple_service
 from app.services.uploads import delete_meal_image, delete_profile_image
@@ -49,6 +50,7 @@ def anonymize_user(db: Session, user: User) -> None:
     # Health Connect 정책상 사용자가 삭제를 요청할 수 있어야 하고, 연구 데이터도 아니다.
     db.execute(delete(DailySteps).where(DailySteps.user_id == user.id))
     db.execute(delete(DailySleep).where(DailySleep.user_id == user.id))
+    db.execute(delete(SleepReferenceSession).where(SleepReferenceSession.user_id == user.id))
     user.kakao_id = None
     user.apple_sub = None
     user.apple_refresh_token = None

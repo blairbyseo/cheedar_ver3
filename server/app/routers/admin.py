@@ -16,6 +16,7 @@ from app.schemas.health import SLEEP_DETAIL_FIELDS
 from app.services.account import anonymize_user
 from app.models.chat import ChatMessage, ChatRole
 from app.models.daily_sleep import DailySleep
+from app.models.sleep_reference import SleepReferenceSession
 from app.models.daily_steps import DailySteps
 from app.models.inquiry import Inquiry
 from app.models.invite_code import InviteCode, normalize_code
@@ -39,6 +40,9 @@ from app.schemas.admin import (
     AdminHealthOverview,
     AdminHealthUserRow,
     AdminUserDetail,
+    AdminReferenceSleep,
+    AdminReferenceSleepSession,
+    AdminSleepCompareRow,
     AdminUserHealth,
     AdminUserListItem,
     AdminUserListResponse,
@@ -742,6 +746,67 @@ def get_user_health(
     )
 
 
+@router.get("/users/{user_id}/reference-sleep", response_model=AdminReferenceSleep)
+def get_user_reference_sleep(
+    user_id: int,
+    days: int = Query(default=30, ge=1, le=180),
+    db: Session = Depends(get_db),
+) -> AdminReferenceSleep:
+    """특정 회원의 최근 days일 워치(건강 앱) 수면 기록 — 단계 구간 포함, 최신부터.
+
+    소리 측정(/health 의 phone_mic)과 같은 밤을 나란히 비교하기 위한 참고 기록이다.
+    이 데이터는 관리자 API 로만 나간다(회원 API·채팅 맥락·구글시트에는 없음).
+    """
+    _get_user_or_404(user_id, db)
+    today = datetime.now(KST).date()
+    start = today - timedelta(days=days - 1)
+    rows = db.execute(
+        select(SleepReferenceSession)
+        .where(
+            SleepReferenceSession.user_id == user_id,
+            SleepReferenceSession.day >= start,
+        )
+        .order_by(SleepReferenceSession.start_at.desc())
+    ).scalars()
+
+    sessions = [
+        AdminReferenceSleepSession(
+            id=r.id,
+            day=r.day,
+            start_at=r.start_at,
+            end_at=r.end_at,
+            source=r.source,
+            source_name=r.source_name,
+            device_type=r.device_type,
+            stages=r.stages or [],
+            updated_at=r.updated_at,
+            **_reference_totals(r),
+        )
+        for r in rows
+    ]
+    return AdminReferenceSleep(sessions=sessions)
+
+
+def _reference_totals(r: SleepReferenceSession) -> dict:
+    """워치 기록 한 줄의 단계별 분 합계. 단계 없이 '잔 구간'만 온 기록은 전체가 잔 시간."""
+    stages = r.stages or []
+    secs: dict[str, int] = {}
+    for st in stages:
+        secs[st["st"]] = secs.get(st["st"], 0) + (st["e"] - st["s"])
+    if stages:
+        asleep = sum(secs.get(k, 0) for k in ("light", "deep", "rem", "asleep"))
+    else:
+        asleep = round((r.end_at - r.start_at).total_seconds())
+    return {
+        "asleep_minutes": asleep // 60,
+        "awake_minutes": (secs.get("awake", 0) + secs.get("inBed", 0)) // 60,
+        "light_minutes": secs.get("light", 0) // 60,
+        "deep_minutes": secs.get("deep", 0) // 60,
+        "rem_minutes": secs.get("rem", 0) // 60,
+        "has_stages": any(k in secs for k in ("light", "deep", "rem")),
+    }
+
+
 def _sleep_detail_summary(rows: list, mean) -> dict:
     """하루치 소리 수면 측정 추가 지표 평균 (AdminHealthDailyRow 의 sleep_detail 필드들)."""
     return {
@@ -817,6 +882,18 @@ def health_overview(
     ).scalars():
         detail_by_day.setdefault(r.day, []).append(r)
 
+    # 워치(건강 앱) 수면 참고 기록 — (날짜, 회원)마다 가장 오래 잔 기록 하나를 '그 밤'으로 본다
+    watch_by_day: dict = {}
+    for r in db.execute(
+        select(SleepReferenceSession).where(
+            SleepReferenceSession.day >= start, SleepReferenceSession.day <= today
+        )
+    ).scalars():
+        totals = _reference_totals(r)
+        best = watch_by_day.setdefault(r.day, {}).get(r.user_id)
+        if best is None or totals["asleep_minutes"] > best[1]["asleep_minutes"]:
+            watch_by_day[r.day][r.user_id] = (r, totals)
+
     def _mean(rows, field, digits=None):
         vals = [getattr(r, field) for r in rows if getattr(r, field) is not None]
         if not vals:
@@ -839,6 +916,7 @@ def health_overview(
                 sleep_by_source=sl["by"],
                 avg_asleep_minutes=round(sl["sum"] / sl["n"]) if sl["n"] else None,
                 odd_sleep_count=sl["odd"],
+                watch_users=len(watch_by_day.get(d, {})),
                 **_sleep_detail_summary(detail_by_day.get(d, []), _mean),
             )
         )
@@ -907,7 +985,59 @@ def health_overview(
         return max(days_) if days_ else DateType.min
 
     users.sort(key=lambda r: (_latest_day(r), r.id))  # 가장 오래 끊긴 회원부터
-    return AdminHealthOverview(today=today, daily=daily, users=users)
+
+    # 같은 밤의 폰 마이크 측정 ↔ 워치 기록
+    compare: list[AdminSleepCompareRow] = []
+    watch_user_ids = {uid for by_user in watch_by_day.values() for uid in by_user}
+    if watch_user_ids:
+        members = {
+            u.id: u
+            for u in db.execute(
+                select(User).where(User.id.in_(watch_user_ids), User.deleted_at.is_(None))
+            ).scalars()
+        }
+        phone = {
+            (r.user_id, r.day): r
+            for r in db.execute(
+                select(DailySleep).where(
+                    DailySleep.user_id.in_(watch_user_ids),
+                    DailySleep.day >= start,
+                    DailySleep.day <= today,
+                    DailySleep.source == "phone_mic",
+                )
+            ).scalars()
+        }
+        for d in sorted(watch_by_day, reverse=True):
+            for uid, (w, totals) in sorted(watch_by_day[d].items()):
+                u = members.get(uid)
+                if u is None:
+                    continue
+                ph = phone.get((uid, d))
+                compare.append(
+                    AdminSleepCompareRow(
+                        id=u.id,
+                        user_id=u.user_id,
+                        nickname=u.nickname,
+                        day=d,
+                        device_type=w.device_type,
+                        watch_asleep_minutes=totals["asleep_minutes"],
+                        watch_start_at=w.start_at,
+                        watch_end_at=w.end_at,
+                        watch_has_stages=totals["has_stages"],
+                        watch_deep_minutes=totals["deep_minutes"],
+                        watch_light_minutes=totals["light_minutes"],
+                        watch_rem_minutes=totals["rem_minutes"],
+                        watch_awake_minutes=totals["awake_minutes"],
+                        phone_asleep_minutes=ph.asleep_minutes if ph else None,
+                        phone_bed_start=ph.bed_start if ph else None,
+                        phone_wake_end=ph.wake_end if ph else None,
+                        phone_deep_minutes=ph.deep_minutes if ph else None,
+                        phone_light_minutes=ph.light_minutes if ph else None,
+                        phone_rem_minutes=ph.rem_minutes if ph else None,
+                        phone_awake_minutes=ph.awake_minutes if ph else None,
+                    )
+                )
+    return AdminHealthOverview(today=today, daily=daily, users=users, sleep_compare=compare)
 
 
 @router.get("/users/{user_id}/points", response_model=list[PointHistoryItem])

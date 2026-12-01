@@ -2,6 +2,8 @@
 
 - POST /api/health/steps  : 앱이 읽은 일별 걸음수를 올린다(같은 날은 덮어씀)
 - POST /api/health/sleep  : 앱이 조각을 합쳐 만든 하룻밤 수면을 올린다(같은 날은 덮어씀)
+- POST /api/health/sleep-sessions : 워치 등 건강 앱의 수면 기록을 단계 구간째 올린다(참고 보관 —
+  관리자 화면에서만 보고, 회원 화면·채팅·리포트에는 쓰지 않는다)
 - GET  /api/health/status : 마지막으로 동기화된 날/값(설정 화면 표시용)
 - GET  /api/health/greeting : 홈 인삿말 한 줄(services/health_greeting.py)
 
@@ -18,11 +20,14 @@ from app.core.database import get_db
 from app.core.deps import get_current_user
 from app.models.daily_sleep import DailySleep
 from app.models.daily_steps import DailySteps
+from app.models.sleep_reference import SleepReferenceSession
 from app.models.user import User
 from app.schemas.health import (
     HealthGreetingOut,
     SLEEP_DETAIL_FIELDS,
     HealthStatusOut,
+    SleepReferenceSyncIn,
+    SleepReferenceSyncOut,
     SleepSyncIn,
     StepsSyncIn,
     StepsSyncOut,
@@ -128,8 +133,78 @@ def sync_sleep(
         # 추가 지표는 이번 기록 것으로 통째로 바꾼다(없으면 NULL) — 다른 출처 값이 섞여 남지 않게
         for field in SLEEP_DETAIL_FIELDS:
             setattr(row, field, getattr(night, field))
+        row.sensor_series = night.sensor_series  # 밝기·움직임 기록(판정에는 안 씀). 없으면 NULL
     db.commit()
     return StepsSyncOut(saved=len(wanted), latest_day=max(wanted))
+
+
+_MAX_REFERENCE_SESSION = timedelta(hours=24)
+
+
+@router.post("/sleep-sessions", response_model=SleepReferenceSyncOut)
+def sync_sleep_reference(
+    payload: SleepReferenceSyncIn,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> SleepReferenceSyncOut:
+    """워치 등 건강 앱의 수면 기록(단계 구간 포함)을 참고용으로 보관한다.
+
+    daily_sleep(회원에게 보이는 수면)은 건드리지 않는다. 같은 시작 시각의 기록은 덮어쓴다 —
+    건강 앱이 나중에 단계를 채우거나 고친 기록을 다시 올려도 한 줄로 남는다.
+    """
+    today = kst_today()
+    oldest = today - timedelta(days=_MAX_BACKFILL_DAYS)
+    wanted = {}
+    for s in payload.sessions:
+        if not (oldest <= s.day <= today + timedelta(days=1)):
+            continue
+        if s.start.tzinfo is None or s.end.tzinfo is None:
+            continue
+        if not (timedelta(0) < s.end - s.start <= _MAX_REFERENCE_SESSION):
+            continue
+        wanted[s.start] = s
+    if not wanted:
+        return SleepReferenceSyncOut(saved=0)
+
+    existing = {
+        _as_utc(row.start_at): row
+        for row in db.execute(
+            select(SleepReferenceSession).where(
+                SleepReferenceSession.user_id == current_user.id,
+                SleepReferenceSession.start_at.in_(list(wanted)),
+            )
+        ).scalars()
+    }
+    for start, s in wanted.items():
+        row = existing.get(_as_utc(start))
+        if row is None:
+            row = SleepReferenceSession(user_id=current_user.id, start_at=start)
+            db.add(row)
+        row.day = s.day
+        row.end_at = s.end
+        row.source = payload.source
+        row.source_name = s.source_name
+        row.device_type = s.device_type
+        # 기록 시작부터 몇 초 뒤인지로 줄여 담는다. 기록 범위를 벗어나거나 뒤집힌 구간은 버린다
+        length = (s.end - s.start).total_seconds()
+        stages = []
+        for st in sorted(s.stages, key=lambda x: x.start):
+            if st.start.tzinfo is None or st.end.tzinfo is None:
+                continue
+            a = max(0, round((st.start - s.start).total_seconds()))
+            b = min(round(length), round((st.end - s.start).total_seconds()))
+            if b > a:
+                stages.append({"s": a, "e": b, "st": st.stage})
+        row.stages = stages
+    db.commit()
+    return SleepReferenceSyncOut(saved=len(wanted))
+
+
+def _as_utc(dt: datetime) -> datetime:
+    """시간대 없는 값(SQLite 테스트)은 UTC 로 보고, 있으면 UTC 로 맞춘다 — 같은 시각끼리 비교하려고."""
+    from datetime import timezone
+
+    return dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt.astimezone(timezone.utc)
 
 
 @router.get("/status", response_model=HealthStatusOut)

@@ -186,3 +186,76 @@ def test_sleep_detail_metrics_saved_and_cleared(client, db_session, monkeypatch)
         json={"source": "phone_mic", "nights": [{"day": "2026-11-27", "asleep_minutes": 500, "sleep_efficiency": 150}]},
     )
     assert bad.status_code == 422
+
+
+# ── 밝기·움직임 센서 기록(sensor_series) — 기록 전용 ─────────────────────────
+
+
+def _series(**over):
+    base = {
+        "v": 1,
+        "start_ms": 1_796_000_000_000,
+        "t": [0, 30, 60],
+        "phase": [-1, 1, 2],
+        "lux": [None, 12, 0],
+        "move": [None, 35, 40],
+        "peak": [None, 80, 2100],
+        "face": [None, 98, -97],
+    }
+    base.update(over)
+    return base
+
+
+def _post_night(client, series):
+    return client.post(
+        "/api/health/sleep",
+        json={
+            "source": "phone_mic",
+            "nights": [{"day": "2026-10-19", "asleep_minutes": 400, "sensor_series": series}],
+        },
+    )
+
+
+def test_sleep_sensor_series_saved_and_replaced(client, db_session, monkeypatch):
+    session, user = db_session
+    monkeypatch.setattr("app.routers.health.kst_today", lambda: date(2026, 10, 19))
+
+    assert _post_night(client, _series()).status_code == 200
+    row = session.query(DailySleep).filter_by(user_id=user.id).one()
+    assert row.sensor_series == _series()
+
+    # 같은 밤을 센서 기록 없이 다시 올리면 예전 묶음이 남지 않는다
+    res = client.post(
+        "/api/health/sleep",
+        json={"source": "phone_mic", "nights": [{"day": "2026-10-19", "asleep_minutes": 410}]},
+    )
+    assert res.status_code == 200
+    session.expire_all()
+    row = session.query(DailySleep).filter_by(user_id=user.id).one()
+    assert row.asleep_minutes == 410
+    assert row.sensor_series is None
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "not-a-dict",
+        _series(v=2),
+        _series(start_ms=0),
+        _series(lux=[None, 12]),  # 길이가 다름
+        _series(phase=[-1, 1, 9]),  # 범위 밖
+        _series(t=[0, None, 60]),  # 시각은 비울 수 없음
+        _series(move=[None, 3.5, 40]),  # 정수가 아님
+        _series(t=list(range(2001)), phase=[1] * 2001, lux=[0] * 2001,
+                move=[0] * 2001, peak=[0] * 2001, face=[0] * 2001),  # 너무 김
+    ],
+)
+def test_sleep_bad_sensor_series_dropped_but_night_saved(client, db_session, monkeypatch, bad):
+    session, user = db_session
+    monkeypatch.setattr("app.routers.health.kst_today", lambda: date(2026, 10, 19))
+
+    res = _post_night(client, bad)
+    assert res.status_code == 200, res.text
+    row = session.query(DailySleep).filter_by(user_id=user.id).one()
+    assert row.asleep_minutes == 400
+    assert row.sensor_series is None

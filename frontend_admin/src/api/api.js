@@ -82,6 +82,9 @@ export const api = {
   // 건강 데이터 수집 현황 — 날짜별·출처별 + 회원별 마지막 수신
   healthOverview: ({ days } = {}) => request(`/admin/health/overview${qs({ days })}`),
   userHealth: (id, { days } = {}) => request(`/admin/users/${id}/health${qs({ days })}`),
+  // 워치(건강 앱) 수면 기록 — 단계 구간 포함. 소리 측정과 비교용 참고 기록
+  userReferenceSleep: (id, { days } = {}) =>
+    request(`/admin/users/${id}/reference-sleep${qs({ days })}`),
   // 설문 응답 원본 — 기본은 완료분만, includeInProgress 로 진행 중도 포함.
   userSurveyResponses: (id, { includeInProgress } = {}) =>
     request(

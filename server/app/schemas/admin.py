@@ -200,6 +200,34 @@ class AdminUserHealth(BaseModel):
     last_synced_at: datetime | None = None  # 걸음·수면 중 가장 최근 업로드 시각
 
 
+class AdminReferenceSleepSession(BaseModel):
+    """워치 등 건강 앱이 기록한 수면 한 번(단계 구간 포함) — 소리 측정과 비교용 참고 기록.
+
+    관리자 화면에서만 본다. 단계별 분은 stages 를 더한 값(단계 정보가 없으면 모두 0).
+    """
+
+    id: int
+    day: date                              # 일어난 날짜
+    start_at: datetime
+    end_at: datetime
+    source: str
+    source_name: str | None = None         # 기록을 쓴 앱
+    device_type: str | None = None         # watch | phone | ring …
+    asleep_minutes: int                    # 깸·누워만 있던 시간을 뺀 잔 시간
+    awake_minutes: int
+    light_minutes: int
+    deep_minutes: int
+    rem_minutes: int
+    has_stages: bool                       # 얕은/깊은/렘 구분이 있는 기록인지
+    # [{"s": 시작(기록 시작부터 초), "e": 끝, "st": awake|light|deep|rem|asleep|inBed}]
+    stages: list[dict]
+    updated_at: datetime | None = None
+
+
+class AdminReferenceSleep(BaseModel):
+    sessions: list[AdminReferenceSleepSession]   # 최신 기록부터
+
+
 class AdminHealthDailyRow(BaseModel):
     """건강 데이터 수집 현황 — 하루치 집계 (출처별 회원 수 포함)."""
 
@@ -223,6 +251,7 @@ class AdminHealthDailyRow(BaseModel):
     avg_breathing_detected_pct: int | None = None
     apnea_total: int = 0
     hypopnea_total: int = 0
+    watch_users: int = 0                  # 그날 워치 수면 기록이 들어온 회원 수(참고 기록)
 
 
 class AdminHealthUserRow(BaseModel):
@@ -255,7 +284,38 @@ class AdminHealthUserRow(BaseModel):
     last_hypopnea_count: int | None = None
 
 
+class AdminSleepCompareRow(BaseModel):
+    """같은 밤(회원·일어난 날)의 폰 마이크 측정과 워치 기록을 나란히 — 수면 탭 비교 표 한 줄.
+
+    워치 기록이 있는 밤만 나온다. 그날 워치 기록이 여럿이면(낮잠 등) 가장 오래 잔 것 하나.
+    phone_* 는 그날 폰 마이크(phone_mic) 기록이 없으면 None.
+    """
+
+    id: int                               # 회원 PK (상세 화면 이동용)
+    user_id: str
+    nickname: str | None = None
+    day: date
+    device_type: str | None = None
+    watch_asleep_minutes: int
+    watch_start_at: datetime
+    watch_end_at: datetime
+    watch_has_stages: bool
+    watch_deep_minutes: int
+    watch_light_minutes: int
+    watch_rem_minutes: int
+    watch_awake_minutes: int
+    phone_asleep_minutes: int | None = None
+    phone_bed_start: datetime | None = None
+    phone_wake_end: datetime | None = None
+    phone_deep_minutes: int | None = None
+    phone_light_minutes: int | None = None
+    phone_rem_minutes: int | None = None
+    phone_awake_minutes: int | None = None
+
+
 class AdminHealthOverview(BaseModel):
     today: date                           # KST 오늘 — 프론트가 '며칠째 끊김' 계산할 기준
     daily: list[AdminHealthDailyRow]      # 최신 날짜부터
     users: list[AdminHealthUserRow]       # 가장 오래 끊긴 회원부터
+    # 워치 기록이 있는 밤 — 최신 날짜부터. 폰 마이크 측정이 잘 되는지 견주어 보는 용도
+    sleep_compare: list[AdminSleepCompareRow] = []
