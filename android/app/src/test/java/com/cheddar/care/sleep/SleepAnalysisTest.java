@@ -189,7 +189,7 @@ public class SleepAnalysisTest {
     }
 
     @Test
-    public void summary_screenOffStretchUnderOneHourIsNotSleep() {
+    public void summary_screenOffStretchUnderTwoHoursIsNotSleep() {
         // 폰을 50분 내려놓음 → 5분 사용 → 3시간 잠 → 아침 화면 켜짐 2분 → 조용한 방 40분
         List<Epoch> night = new ArrayList<>();
         long t = add(night, 0, Epoch.DEEP, 50);
@@ -208,7 +208,18 @@ public class SleepAnalysisTest {
         assertEquals(sleepStart, r.bedStartMs);
         assertEquals(sleepEnd, r.wakeEndMs);
 
-        // 새벽에 시계만 보고 다시 잔 경우: 두 구간 모두 1시간 이상이라 합산
+        // 1시간 반 조용히 내려놓은 것도 잠이 아니다(2026-12-01: 기준 1시간 → 2시간)
+        List<Epoch> ninety = new ArrayList<>();
+        t = add(ninety, 0, Epoch.DEEP, 90);
+        ninety.addAll(SleepAuto.awakeFill(t, t + 5 * 60_000L));
+        t += 5 * 60_000L;
+        long lateStart = t;
+        add(ninety, t, Epoch.DEEP, 180);
+        NightSummary.Result n = NightSummary.compute("s", ninety, false, SEOUL);
+        assertEquals(180, n.asleepMinutes);
+        assertEquals(lateStart, n.bedStartMs);
+
+        // 새벽에 시계만 보고 다시 잔 경우: 두 구간 모두 2시간 이상이라 합산
         List<Epoch> two = new ArrayList<>();
         t = add(two, 0, Epoch.DEEP, 200);
         two.addAll(SleepAuto.awakeFill(t, t + 60_000L));

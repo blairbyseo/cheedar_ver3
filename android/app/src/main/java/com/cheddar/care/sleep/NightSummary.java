@@ -17,7 +17,8 @@ import java.util.List;
  *
  * 1. 다듬기: 각 칸을 앞뒤 2칸 포함 5칸의 중앙값으로 (양 끝 2칸은 그대로)        — DeltaSleep
  * 2. '잠 칸' = 깸이 아니고, TV·대화 소리가 절반을 넘지 않는 칸                    — DeltaSleep
- * 2-1. 화면이 한 번도 안 켜지고 이어진 구간마다 잠 칸을 모아, 1시간이 안 되면 그 구간은 잠이 아니다
+ * 2-1. 화면이 한 번도 안 켜지고 이어진 구간마다 잠 칸을 모아, 2시간이 안 되면 그 구간은 잠이 아니다
+ *      (2026-12-01 사용자 결정 — 전엔 1시간)
  *      (폰을 잠깐 내려놓은 시간·아침 알람 뒤 조용한 방을 거른다)                 — 2026-11-25 사용자 결정
  * 3. 묶음: 잠 칸 사이가 1시간 미만으로 끊기면 한 묶음(합산), 1시간 이상 끊기면 다른 묶음.
  *    묶음이 여럿이면 잔 시간이 가장 긴 묶음 하나만 쓴다                           — 2026-11-25 사용자 결정
@@ -47,7 +48,7 @@ public final class NightSummary {
     static final int EPOCH_SECONDS = 30;
     static final long SPLIT_GAP_MS = 60L * 60 * 1000; // 잠이 이만큼 끊기면 다른 잠으로 본다
     static final int MIN_SLEEP_MINUTES = 120;         // 이보다 짧으면 기록하지 않는다
-    static final int MIN_STRETCH_SLEEP_MINUTES = 60;  // 화면이 꺼져 있던 한 구간의 잠이 이보다 짧으면 잠 아님
+    static final int MIN_STRETCH_SLEEP_MINUTES = 120; // 화면이 꺼져 있던 한 구간의 잠이 이보다 짧으면 잠 아님(2026-12-01, 전엔 60)
     static final long STRETCH_BREAK_MS = 90_000L;     // 칸 사이가 이만큼 비면(앱이 꺼졌던 시간) 구간이 끊긴 것
 
     public static final class Result {
@@ -134,7 +135,7 @@ public final class NightSummary {
             asleep[i] = phases[i] != Epoch.AWAKE && epochs.get(i).externalAudioFraction <= EXTERNAL_AUDIO_MAX;
         }
 
-        // 화면이 계속 꺼져 있던 한 구간 안의 잠 칸이 모두 합쳐 1시간이 안 되면 잠으로 치지 않는다
+        // 화면이 계속 꺼져 있던 한 구간 안의 잠 칸이 모두 합쳐 2시간이 안 되면 잠으로 치지 않는다
         int stretchFrom = -1;
         for (int i = 0; i <= n; i++) {
             boolean boundary = i == n || epochs.get(i).isScreenOnFill()
