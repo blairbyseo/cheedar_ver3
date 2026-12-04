@@ -33,6 +33,10 @@ export const PRESENTATION = {
       mother: "solar:heart-linear", father: "solar:user-linear",
       sibling: "solar:users-group-rounded-linear", grandparent: "solar:home-smile-linear",
       other: "solar:add-circle-linear",
+      // 19세 이상용 선택지
+      alone: "solar:user-linear", parent_grandparent: "solar:home-smile-linear",
+      spouse_partner: "solar:heart-linear", child: "solar:smile-circle-linear",
+      non_family: "solar:hand-shake-linear",
     },
   },
   "A-6": { def: 9 },
@@ -62,6 +66,11 @@ export const PRESENTATION = {
       body_mood: "solar:smile-circle-linear", family_worry: "solar:users-group-rounded-linear",
       doctor_recommend: "solar:stethoscope-linear", friends: "solar:hand-shake-linear",
       unknown: "solar:question-circle-linear",
+      // 19세 이상용 선택지
+      health_need: "solar:heart-pulse-linear", weight_confidence: "solar:smile-circle-linear",
+      healthy_routine: "solar:leaf-linear", too_busy: "solar:clock-circle-linear",
+      food_environment: "solar:plate-linear", past_failure: "solar:notebook-linear",
+      no_urgency: "solar:minus-circle-linear",
     },
   },
 
@@ -95,6 +104,11 @@ export const PRESENTATION = {
       friend_loneliness: "solar:users-group-rounded-linear", medication_side_effect: "solar:pill-linear",
       body_appearance: "solar:user-circle-linear", nothing_special: "solar:check-circle-linear",
       unknown: "solar:question-circle-linear",
+      // 19세 이상용 선택지
+      career: "solar:star-bold", work_performance: "solar:clock-circle-linear",
+      study_cert: "solar:book-linear", finance: "solar:home-linear",
+      relationships: "solar:users-group-rounded-linear", health: "solar:heart-pulse-linear",
+      hobby: "solar:music-note-linear", rest_mental: "solar:leaf-linear",
     },
     optionDescs: {
       academic_stress: "공부·시험 부담", family_conflict: "집에서의 마찰",

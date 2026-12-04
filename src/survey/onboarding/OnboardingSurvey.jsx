@@ -13,7 +13,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { saveSurveyProgress, submitSurvey } from "../../utils/survey.js";
-import { shouldShowQuestion } from "../branching.js";
+import { resolveVariant, shouldShowQuestion, valueForOptions } from "../branching.js";
 import { buildFlow } from "./flow.js";
 import { theme, tap } from "./theme.js";
 import { PrimaryButton } from "./parts.jsx";
@@ -218,9 +218,11 @@ export default function OnboardingSurvey({ data, onDone }) {
   if (step?.kind === "welcome") {
     view = <WelcomeScreen t={t} userName={userName} onNext={goNext} />;
   } else if (step?.kind === "question") {
+    // 나이(19세 이상) 등에 따라 문구·선택지가 달라지는 문항은 여기서 확정한다.
+    const shown = resolveVariant(step, answers);
     view = (
       <QuestionScreen
-        step={step} t={t} value={answers[step.id]} setValue={setValue}
+        step={shown} t={t} value={valueForOptions(shown, answers[step.id])} setValue={setValue}
         onNext={goNext} onBack={goPrev} progress={progress}
         count={qCount} reward={rewardPoints}
         onQuit={() => { tap(); setConfirmingQuit(true); }}

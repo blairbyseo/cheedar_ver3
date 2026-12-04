@@ -92,6 +92,43 @@ export function shouldShowQuestion(question, answers) {
   return true;
 }
 
+/**
+ * 문항의 variants 중 조건에 맞는 첫 항목으로 text/options 를 덮어쓴 문항을 돌려준다.
+ * 19세 이상(A-1 >= 19)에게 성인용 문구·선택지를 보여줄 때 쓴다.
+ * 맞는 항목이 없으면(나이를 모르는 경우 포함) 원래 문항 그대로.
+ *
+ * variant: { when?: 조건, when_all?: [조건...], text?, options? }
+ */
+export function resolveVariant(question, answers) {
+  if (!Array.isArray(question?.variants)) return question;
+  const match = question.variants.find((v) => {
+    if (v.when && !evaluateCondition(v.when, answers)) return false;
+    if (Array.isArray(v.when_all) && !v.when_all.every((c) => evaluateCondition(c, answers))) {
+      return false;
+    }
+    return true;
+  });
+  if (!match) return question;
+  // eslint-disable-next-line no-unused-vars
+  const { when, when_all, ...overrides } = match;
+  return { ...question, ...overrides };
+}
+
+/**
+ * 지금 보이는 선택지에 없는 값은 '미응답'으로 본다.
+ * 나이나 앞 문항 답을 바꿔 선택지 묶음이 달라졌을 때, 예전 묶음의 값이 남아
+ * 그대로 넘어가는 것을 막는다.
+ */
+export function valueForOptions(question, value) {
+  if (!Array.isArray(question?.options) || value === undefined || value === null) return value;
+  const allowed = new Set(question.options.map((o) => o.value));
+  if (question.type === "single_select") return allowed.has(value) ? value : undefined;
+  if (question.type === "multi_select" && Array.isArray(value)) {
+    return value.filter((v) => allowed.has(v));
+  }
+  return value;
+}
+
 /** 한 섹션에서 표시할 문항 배열만 필터링. */
 export function visibleQuestions(section, answers) {
   if (!section?.questions) return [];

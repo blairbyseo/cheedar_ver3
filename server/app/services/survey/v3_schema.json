@@ -21,7 +21,8 @@
     "show_if": "{question_id, op, value} — op ∈ ==, !=, <, <=, >, >=, in, contains",
     "show_if_all": "[조건...] (AND)",
     "show_if_any": "[조건...] (OR)",
-    "show_if_sum": "{question_ids: [...], op, value} — 합산 비교"
+    "show_if_sum": "{question_ids: [...], op, value} — 합산 비교",
+    "variants": "[{when | when_all, text?, options?}] — 조건(위와 같은 형식)에 맞는 첫 항목이 문항의 text/options 를 덮어쓴다. 맞는 게 없으면 원래 문항 그대로. 19세 이상(A-1 >= 19)용 문구에 사용"
   },
   "sections": [
     {
@@ -62,6 +63,20 @@
             {"value": "sibling", "label": "형제자매"},
             {"value": "grandparent", "label": "조부모"},
             {"value": "other", "label": "기타"}
+          ],
+          "variants": [
+            {
+              "when": {"question_id": "A-1", "op": ">=", "value": 19},
+              "text": "현재 누구와 함께 거주하고 있나요? (복수 선택 가능)",
+              "options": [
+                {"value": "alone", "label": "혼자 거주(1인 가구·자취)", "exclusive": true},
+                {"value": "parent_grandparent", "label": "부모님·조부모님"},
+                {"value": "sibling", "label": "형제·자매"},
+                {"value": "spouse_partner", "label": "배우자·파트너"},
+                {"value": "child", "label": "자녀"},
+                {"value": "non_family", "label": "친구·룸메이트·기숙사 등 비혈연 동거인"}
+              ]
+            }
           ]
         },
         {
@@ -73,6 +88,19 @@
             {"value": "leave_dropout", "label": "휴학·자퇴"},
             {"value": "ged", "label": "검정고시"},
             {"value": "other", "label": "기타"}
+          ],
+          "variants": [
+            {
+              "when": {"question_id": "A-1", "op": ">=", "value": 19},
+              "text": "현재 본인의 주된 소속이나 상태는 무엇인가요?",
+              "options": [
+                {"value": "univ_student", "label": "대학(원)생(재학·휴학 포함)"},
+                {"value": "job_seeker", "label": "취업·이직 준비생"},
+                {"value": "worker", "label": "직장인·프리랜서·자영업자"},
+                {"value": "study_and_work", "label": "학업과 일 병행 중"},
+                {"value": "other", "label": "기타(무직·휴식기·가사 등)"}
+              ]
+            }
           ]
         },
         {
@@ -85,6 +113,19 @@
             {"value": "6_10", "label": "6–10"},
             {"value": "11_20", "label": "11–20"},
             {"value": "20_plus", "label": "20시간 이상"}
+          ],
+          "variants": [
+            {
+              "when": {"question_id": "A-1", "op": ">=", "value": 19},
+              "text": "정규 일과(수업·근무) 외에 자기계발·취업 준비(강의·자격증·어학 등)나 추가 업무(야근·부업)에 주당 평균 몇 시간 정도 쓰나요?",
+              "options": [
+                {"value": "0", "label": "안 함(0시간)"},
+                {"value": "1_5", "label": "1~5시간 미만"},
+                {"value": "5_10", "label": "5~10시간 미만"},
+                {"value": "10_20", "label": "10~20시간 미만"},
+                {"value": "20_plus", "label": "20시간 이상"}
+              ]
+            }
           ]
         },
         {
@@ -93,7 +134,13 @@
           "type": "numeric",
           "unit": "시간",
           "min": 0,
-          "max": 24
+          "max": 24,
+          "variants": [
+            {
+              "when": {"question_id": "A-1", "op": ">=", "value": 19},
+              "text": "하루에 평균 몇 시간 정도 앉아 있나요? (근무·수업·공부·출퇴근 이동·영상 시청·게임 등 모두 포함)"
+            }
+          ]
         },
         {
           "id": "A-7",
@@ -113,6 +160,12 @@
             {"value": "1_2", "label": "1–2"},
             {"value": "3_4", "label": "3–4"},
             {"value": "5_plus", "label": "5번 이상"}
+          ],
+          "variants": [
+            {
+              "when": {"question_id": "A-1", "op": ">=", "value": 19},
+              "text": "건강 관리를 위한 규칙적인 운동(출퇴근 걷기·단순 이동 제외)을 일주일에 몇 번 하나요?"
+            }
           ]
         },
         {
@@ -127,7 +180,20 @@
             {"value": "below_65", "label": "65 미만"},
             {"value": "no_exam", "label": "시험 안 봄"}
           ],
-          "note": "지능검사 대용 proxy"
+          "note": "지능검사 대용 proxy",
+          "variants": [
+            {
+              "when": {"question_id": "A-1", "op": ">=", "value": 19},
+              "text": "최근 본인의 주요 과업(학업 성적, 취업 준비 진척도, 업무 성과 등) 수준을 스스로 평가한다면 어느 정도인가요?",
+              "options": [
+                {"value": "very_good", "label": "매우 잘하고 있다"},
+                {"value": "good", "label": "대체로 잘하는 편이다"},
+                {"value": "average", "label": "보통이다"},
+                {"value": "poor", "label": "다소 미흡한 편이다"},
+                {"value": "struggling", "label": "많은 어려움을 겪고 있다"}
+              ]
+            }
+          ]
         },
         {
           "id": "A-10",
@@ -213,6 +279,21 @@
             {"value": "doctor_recommend", "label": "의사 선생님이 권해서"},
             {"value": "friends", "label": "친구 관계 때문에"},
             {"value": "unknown", "label": "잘 모르겠어요"}
+          ],
+          "variants": [
+            {
+              "when": {"question_id": "A-1", "op": ">=", "value": 19},
+              "text": "그렇게 답한 가장 큰 이유가 무엇인가요?",
+              "options": [
+                {"value": "health_need", "label": "건강·체력 문제로 식습관·생활 변화가 꼭 필요해서 (건강검진 결과, 만성 피로 등)"},
+                {"value": "weight_confidence", "label": "체중·체형 관리나 자신감 회복을 위해서 (면접, 대인관계, 자기만족 등)"},
+                {"value": "healthy_routine", "label": "불규칙한 생활을 바로잡고 건강한 루틴을 만들고 싶어서"},
+                {"value": "too_busy", "label": "일·학업·취업 준비가 바빠서 식단·생활을 챙길 여유가 부족해서"},
+                {"value": "food_environment", "label": "회식·외식·배달음식·야식 등 주변 식환경을 조절하기 어려울 것 같아서"},
+                {"value": "past_failure", "label": "예전에도 시도했다가 중간에 포기하거나 다시 돌아간 적이 있어서"},
+                {"value": "no_urgency", "label": "아직 당장 바꿔야 할 만큼 큰 불편함을 못 느껴서"}
+              ]
+            }
           ]
         }
       ]
@@ -343,7 +424,13 @@
           "id": "C-6-2",
           "text": "그래서 실제로 안 한 적이 있나요? (발표 안 하기, 모임 빠지기 등)",
           "type": "yes_no",
-          "show_if": {"question_id": "C-6-1", "op": ">=", "value": 2}
+          "show_if": {"question_id": "C-6-1", "op": ">=", "value": 2},
+          "variants": [
+            {
+              "when": {"question_id": "A-1", "op": ">=", "value": 19},
+              "text": "그래서 실제로 피하거나 안 한 적이 있나요? (발표·회의 발언 피하기, 면접·회식·모임 빠지기 등)"
+            }
+          ]
         },
         {
           "id": "C-7-1",
@@ -375,7 +462,13 @@
             {"value": "some", "label": "좀"},
             {"value": "lots", "label": "많이"}
           ],
-          "show_if": {"question_id": "C-8-1", "op": ">=", "value": 2}
+          "show_if": {"question_id": "C-8-1", "op": ">=", "value": 2},
+          "variants": [
+            {
+              "when": {"question_id": "A-1", "op": ">=", "value": 19},
+              "text": "그것 때문에 직장·학업·구직 활동이나 일상이 방해받은 적 있나요?"
+            }
+          ]
         },
         {
           "id": "C-9-1",
@@ -431,7 +524,13 @@
           "text": "과제나 놀이에 주의를 지속하기가 어려운가요?",
           "type": "likert_0_3",
           "ksads_ref": "p.36",
-          "tag": "ADHD"
+          "tag": "ADHD",
+          "variants": [
+            {
+              "when": {"question_id": "A-1", "op": ">=", "value": 19},
+              "text": "업무·학업 과제나 일상 활동(독서, 긴 대화, 여가 등)에 주의를 지속하기가 어려운가요?"
+            }
+          ]
         },
         {
           "id": "C-12-2",
@@ -449,7 +548,13 @@
             {"value": "some", "label": "좀"},
             {"value": "lots", "label": "많이"}
           ],
-          "show_if_sum": {"question_ids": ["C-12-1", "C-12-2"], "op": ">=", "value": 4}
+          "show_if_sum": {"question_ids": ["C-12-1", "C-12-2"], "op": ">=", "value": 4},
+          "variants": [
+            {
+              "when": {"question_id": "A-1", "op": ">=", "value": 19},
+              "text": "그것 때문에 업무 성과·학업 성취나 일상생활(일정·금전 관리, 대인관계 등)에 어려움이 있나요?"
+            }
+          ]
         },
         {
           "id": "C-13-1",
@@ -624,7 +729,45 @@
             {"value": "people", "label": "주변 사람 도움/부재"},
             {"value": "unknown", "label": "잘 모름"}
           ],
-          "show_if": {"question_id": "D-4-1", "op": "in", "value": ["tried_failed", "rebound", "maintained"]}
+          "show_if": {"question_id": "D-4-1", "op": "in", "value": ["tried_failed", "rebound", "maintained"]},
+          "variants": [
+            {
+              "when_all": [{"question_id": "A-1", "op": ">=", "value": 19}, {"question_id": "D-4-1", "op": "in", "value": ["maintained"]}],
+              "text": "잘 된/안 된 가장 큰 이유는 무엇인가요?",
+              "options": [
+                {"value": "habit", "label": "본인의 꾸준한 실천·습관화"},
+                {"value": "time_available", "label": "시간적 여유 확보"},
+                {"value": "support", "label": "주변(배우자·연인·가족·동료·전문가)의 지지"},
+                {"value": "conditions", "label": "경제적·환경적 여건 뒷받침"}
+              ]
+            },
+            {
+              "when_all": [{"question_id": "A-1", "op": ">=", "value": 19}, {"question_id": "D-4-1", "op": "in", "value": ["tried_failed"]}],
+              "text": "잘 된/안 된 가장 큰 이유는 무엇인가요?",
+              "options": [
+                {"value": "no_time", "label": "업무·학업·취업 준비로 인한 시간 부족"},
+                {"value": "burnout", "label": "체력 고갈·번아웃"},
+                {"value": "cost", "label": "비용·경제적 부담"},
+                {"value": "low_motivation", "label": "동기 저하·의지 부족"},
+                {"value": "sudden_change", "label": "갑작스러운 환경·일정 변화"}
+              ]
+            },
+            {
+              "when_all": [{"question_id": "A-1", "op": ">=", "value": 19}, {"question_id": "D-4-1", "op": "in", "value": ["rebound"]}],
+              "text": "잘 된/안 된 가장 큰 이유는 무엇인가요?",
+              "options": [
+                {"value": "habit", "label": "본인의 꾸준한 실천·습관화"},
+                {"value": "time_available", "label": "시간적 여유 확보"},
+                {"value": "support", "label": "주변(배우자·연인·가족·동료·전문가)의 지지"},
+                {"value": "conditions", "label": "경제적·환경적 여건 뒷받침"},
+                {"value": "no_time", "label": "업무·학업·취업 준비로 인한 시간 부족"},
+                {"value": "burnout", "label": "체력 고갈·번아웃"},
+                {"value": "cost", "label": "비용·경제적 부담"},
+                {"value": "low_motivation", "label": "동기 저하·의지 부족"},
+                {"value": "sudden_change", "label": "갑작스러운 환경·일정 변화"}
+              ]
+            }
+          ]
         }
       ]
     },
@@ -651,7 +794,13 @@
           "text": "누구인가요? (예: 엄마, 이모, 할머니 등)",
           "type": "free_text",
           "max_length": 50,
-          "show_if": {"question_id": "E-1-2", "op": "==", "value": "yes"}
+          "show_if": {"question_id": "E-1-2", "op": "==", "value": "yes"},
+          "variants": [
+            {
+              "when": {"question_id": "A-1", "op": ">=", "value": 19},
+              "text": "누구인가요? (예: 배우자, 부모님, 형제·자매, 조부모님, 친인척 등)"
+            }
+          ]
         },
         {
           "id": "E-1-4",
@@ -673,7 +822,13 @@
             {"value": "unknown", "label": "잘 모름"},
             {"value": "no", "label": "없음"}
           ],
-          "allow_other_free_text": true
+          "allow_other_free_text": true,
+          "variants": [
+            {
+              "when": {"question_id": "A-1", "op": ">=", "value": 19},
+              "text": "이전에 목표한 바를 이루거나 성취한 경험이 있나요? (취업·자격증·업무 프로젝트·학업·운동·다이어트·인간관계 등)"
+            }
+          ]
         },
         {
           "id": "E-1-5b",
@@ -732,6 +887,22 @@
             {"value": "body_appearance", "label": "신체 변화·외모"},
             {"value": "nothing_special", "label": "특별한 일 없음", "exclusive": true},
             {"value": "unknown", "label": "잘 모름", "exclusive": true}
+          ],
+          "variants": [
+            {
+              "when": {"question_id": "A-1", "op": ">=", "value": 19},
+              "text": "최근 한 달간 본인의 주된 관심사는 무엇인가요?",
+              "options": [
+                {"value": "career", "label": "취업·이직·커리어 개발"},
+                {"value": "work_performance", "label": "업무 성과·직장 적응"},
+                {"value": "study_cert", "label": "학업·어학·자격증 취득"},
+                {"value": "finance", "label": "재테크·저축·경제적 안정"},
+                {"value": "relationships", "label": "연애·결혼·인간관계"},
+                {"value": "health", "label": "건강·운동·다이어트·수면"},
+                {"value": "hobby", "label": "취미·여행·여가 생활"},
+                {"value": "rest_mental", "label": "휴식·멘탈 관리"}
+              ]
+            }
           ]
         }
       ]

@@ -17,14 +17,17 @@ function toneFor(sectionId, qid, pres) {
 function mergeQuestion(q, section) {
   const pres = PRESENTATION[q.id] || {};
 
-  let options = q.options;
-  if (options && (pres.optionIcons || pres.optionDescs)) {
-    options = options.map((o) => ({
+  const decorate = (opts) => {
+    if (!opts || !(pres.optionIcons || pres.optionDescs)) return opts;
+    return opts.map((o) => ({
       ...o,
       icon: pres.optionIcons?.[o.value] ?? o.icon,
       desc: pres.optionDescs?.[o.value] ?? o.desc,
     }));
-  }
+  };
+  const options = decorate(q.options);
+  // 성인용 등 variants 의 선택지에도 같은 아이콘·설명을 입힌다(어느 쪽이 보일지는 화면에서 결정).
+  const variants = q.variants?.map((v) => (v.options ? { ...v, options: decorate(v.options) } : v));
 
   let fields = pres.fields;
   if (!fields && q.fields) {
@@ -38,6 +41,7 @@ function mergeQuestion(q, section) {
     stage: STAGE[section.id] || section.title,
     tone: toneFor(section.id, q.id, pres),
     options,
+    variants,
     fields,
     help: pres.help ?? q.help,
     placeholder: pres.placeholder ?? q.placeholder,
