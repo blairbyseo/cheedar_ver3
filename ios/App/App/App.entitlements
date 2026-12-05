@@ -15,5 +15,9 @@
 	<array>
 		<string>Default</string>
 	</array>
+	<!-- 애플워치 수면 기록(참고용) 읽기 — 건강 앱의 수면만 읽는다(쓰기 없음).
+	     src/health/healthData.js 의 워치 수면 기록. Apple Developer App ID 에도 HealthKit 이 켜져 있어야 한다. -->
+	<key>com.apple.developer.healthkit</key>
+	<true/>
 </dict>
 </plist>

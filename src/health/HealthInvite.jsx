@@ -21,15 +21,15 @@ import {
   isNativeApp,
   WATCH_SLEEP_KEY,
   checkAnyHealthAvailable,
-  checkHealthAvailable,
+  checkWatchSleepAvailable,
   checkHealthPermissions,
   connectHealth,
-  isHealthSupported,
   isHealthSyncEnabled,
   isWatchSleepEnabled,
+  isWatchSleepSupported,
   setWatchSleep,
 } from "./healthData";
-import { getSleepStatus, isSleepSoundAvailable, setAutoSleep } from "../sleep/sleepSound";
+import { getSleepStatus, isSleepManualStart, isSleepSoundAvailable, setAutoSleep } from "../sleep/sleepSound";
 import { motivationCheckPending } from "../motivationSnooze";
 import "../MotivationCheck.css"; // 시트 모양(mot-overlay/mot-sheet/버튼)을 동기 점검 창과 같이 쓴다
 
@@ -87,13 +87,13 @@ async function whatToAsk() {
 
 /** 워치 수면 기록을 물어볼지 — 헬스 커넥트를 쓸 수 있고, 아직 안 켰고, 설정에서 직접 끈 적도 없을 때. */
 async function shouldAskWatch() {
-  if (!isHealthSupported() || isWatchSleepEnabled() || !inviteAllowedNow(WATCH_INVITE_KEY)) return false;
+  if (!isWatchSleepSupported() || isWatchSleepEnabled() || !inviteAllowedNow(WATCH_INVITE_KEY)) return false;
   try {
     if (localStorage.getItem(WATCH_SLEEP_KEY) === "off") return false;
   } catch {
     return false;
   }
-  return !!(await checkHealthAvailable()).available;
+  return !!(await checkWatchSleepAvailable()).available;
 }
 
 export default function HealthInvite() {
@@ -228,7 +228,9 @@ export default function HealthInvite() {
     ask.steps && ask.sleep
       ? "걸음수와 수면을 자동으로 기록할까요?"
       : ask.sleep
-        ? "수면을 자동으로 기록할까요?"
+        ? isSleepManualStart()
+          ? "밤에 수면을 기록할까요?"
+          : "수면을 자동으로 기록할까요?"
         : "걸음수를 자동으로 기록할까요?";
 
   return (
@@ -255,9 +257,11 @@ export default function HealthInvite() {
           </>
         ) : stage === "watch" ? (
           <>
-            <p className="mot-title">갤럭시 워치를 사용하고 있나요?</p>
+            <p className="mot-title">
+              {isSleepManualStart() ? "애플워치를 사용하고 있나요?" : "갤럭시 워치를 사용하고 있나요?"}
+            </p>
             <p className="health-invite-text">
-              워치 수면 기록을 함께 받아, 휴대폰 수면 측정이 잘 되고 있는지 확인하는 데 써요.
+              워치 수면 기록과 걸음수를 함께 받아, 휴대폰 측정이 잘 되고 있는지 확인하는 데 써요.
             </p>
             <div className="mot-actions">
               <button type="button" className="mot-later" onClick={handleWatchNo} disabled={busy}>

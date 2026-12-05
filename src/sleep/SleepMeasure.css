@@ -70,3 +70,27 @@
   line-height: 1.5;
   color: var(--text-muted);
 }
+
+/* (아이폰) 오늘 밤 측정 시작/끝내기 버튼 */
+.sleep-card-button {
+  margin-top: 4px;
+  width: 100%;
+  border: none;
+  border-radius: 12px;
+  padding: 12px 14px;
+  font-size: 15px;
+  font-weight: 700;
+  background: var(--primary-strong);
+  color: #fff;
+  cursor: pointer;
+}
+
+.sleep-card-button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.sleep-card-button-sub {
+  background: var(--primary-soft);
+  color: var(--primary-strong);
+}

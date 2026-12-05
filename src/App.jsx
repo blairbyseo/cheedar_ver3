@@ -42,7 +42,7 @@ import { syncHealthIfEnabled, syncWatchSleepIfEnabled, isNativeApp } from './hea
 import { App as CapApp } from '@capacitor/app';
 import MotivationCheck from './MotivationCheck';
 import HealthInvite from './health/HealthInvite';
-import { uploadPendingNights, ensureAutoSleep } from './sleep/sleepSound';
+import { uploadPendingNights, ensureAutoSleep, startTonightSleep, SLEEP_NIGHT_NOTIFICATION_EXTRA } from './sleep/sleepSound';
 import { AiConsentProvider } from './notice/AiConsent';
 import Tutorial from './tutorial/Tutorial';
 import { shouldShowTutorial } from './tutorial/tutorialSteps';
@@ -136,6 +136,13 @@ function MainShell() {
       ({ notification }) => {
         const tab = notification?.extra?.tab;
         if (tab === "report" || tab === "ranking") setActiveTab(tab);
+        // (아이폰) 밤 9시 수면 알림 — 누르면 오늘 밤 측정을 시작한다. 마이크는 앱이 화면에 있어야
+        // 켜지므로 화면이 보이게 된 뒤에 부른다.
+        if (notification?.extra?.sleep === SLEEP_NIGHT_NOTIFICATION_EXTRA) {
+          const start = () => startTonightSleep();
+          if (document.visibilityState === "visible") start();
+          else document.addEventListener("visibilitychange", start, { once: true });
+        }
       },
     );
     return () => {
@@ -149,7 +156,7 @@ function MainShell() {
   useEffect(() => {
     if (!isNativeApp()) return undefined;
     syncHealthIfEnabled();
-    syncWatchSleepIfEnabled(); // 워치 수면 기록(참고 보관) — 설정에서 켠 사용자만
+    syncWatchSleepIfEnabled(); // 워치 수면 기록(참고 보관) — 설정에서 켠 사용자만(안드로이드·아이폰)
     // 소리 수면 측정: 못 보낸 결과(밤사이 자동 측정·오프라인·끊긴 측정)를 보내고,
     // '매일 밤 자동 측정'이 재부팅 등으로 꺼져 있으면 다시 켠다(앱이 화면에 있을 때만 가능)
     uploadPendingNights();

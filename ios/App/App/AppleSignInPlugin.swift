@@ -90,5 +90,6 @@ extension AppleSignInPlugin: ASAuthorizationControllerPresentationContextProvidi
 class MainViewController: CAPBridgeViewController {
     override open func capacitorDidLoad() {
         bridge?.registerPluginInstance(AppleSignInPlugin())
+        bridge?.registerPluginInstance(SleepSoundPlugin()) // 수면 측정(Sleep/)
     }
 }

@@ -24,12 +24,13 @@ import {
   setHealthSyncEnabled,
   connectHealth,
   isWatchSleepEnabled,
+  isWatchSleepSupported,
   setWatchSleep,
   connectedMessage,
   stepsNeedReconnect,
 } from "../health/healthData";
 import { useAiConsent } from "../notice/AiConsent";
-import { getSleepStatus, isSleepSoundAvailable, setAutoSleep } from "../sleep/sleepSound";
+import { getSleepStatus, isSleepManualStart, isSleepSoundAvailable, setAutoSleep } from "../sleep/sleepSound";
 import { HealthSourcesModal } from "../notice/HealthSources";
 import { assetUrl } from "../api/base";
 
@@ -250,7 +251,11 @@ function Settings({ onReplayTutorial }) {
     try {
       const res = await setAutoSleep(next);
       if (res.status === "denied") {
-        setSleepMessage("마이크 권한이 필요해요. 휴대폰 설정 → 애플리케이션 → Cheddar → 권한에서 마이크를 허용해 주세요.");
+        setSleepMessage(
+          isSleepManualStart()
+            ? "마이크 권한이 필요해요. 아이폰 설정 → Cheddar 에서 마이크를 켜 주세요."
+            : "마이크 권한이 필요해요. 휴대폰 설정 → 애플리케이션 → Cheddar → 권한에서 마이크를 허용해 주세요.",
+        );
         setSleepAutoOn(false);
       } else {
         setSleepAutoOn(next);
@@ -274,17 +279,28 @@ function Settings({ onReplayTutorial }) {
     setWatchSleepBusy(true);
     setWatchSleepMessage("");
     try {
-      const { status, saved } = await setWatchSleep(next);
+      const { status, saved, stepsSaved } = await setWatchSleep(next);
+      const ios = isSleepManualStart();
       if (status === "unavailable") {
-        setWatchSleepMessage("이 기기에서는 헬스 커넥트를 쓸 수 없어요. 헬스 커넥트 앱을 설치하거나 업데이트해 주세요.");
+        setWatchSleepMessage(
+          ios
+            ? "이 기기에서는 건강 앱 기록을 읽을 수 없어요."
+            : "이 기기에서는 헬스 커넥트를 쓸 수 없어요. 헬스 커넥트 앱을 설치하거나 업데이트해 주세요.",
+        );
       } else if (status === "denied") {
-        setWatchSleepMessage("수면 읽기 권한이 필요해요. 헬스 커넥트 → 앱 권한 → Cheddar 에서 수면을 허용해 주세요.");
+        setWatchSleepMessage(
+          ios
+            ? "읽기 권한이 필요해요. 아이폰 건강 앱 → 프로필 → 앱 → Cheddar 에서 수면·걸음을 허용해 주세요."
+            : "읽기 권한이 필요해요. 헬스 커넥트 → 앱 권한 → Cheddar 에서 수면·걸음수를 허용해 주세요.",
+        );
       } else if (status === "on") {
         setWatchSleepOn(true);
         setWatchSleepMessage(
-          saved > 0
-            ? `연결됐어요. 최근 수면 기록 ${saved}개를 보냈어요.`
-            : "연결됐어요. 아직 넘어온 수면 기록이 없어요 — 삼성 헬스 설정에서 헬스 커넥트 동기화(수면)가 켜져 있는지 확인해 주세요.",
+          saved > 0 || stepsSaved > 0
+            ? `연결됐어요. 최근 수면 기록 ${saved}개, 걸음수 ${stepsSaved}일치를 보냈어요.`
+            : ios
+              ? "연결됐어요. 아직 읽은 수면 기록이 없어요 — 애플워치를 차고 주무시면 다음 날부터 보내요. 건강 앱 → 프로필 → 앱 → Cheddar 에서 수면이 허용돼 있는지도 확인해 주세요."
+              : "연결됐어요. 아직 넘어온 수면 기록이 없어요 — 삼성 헬스 설정에서 헬스 커넥트 동기화(수면)가 켜져 있는지 확인해 주세요.",
         );
       } else {
         setWatchSleepOn(false);
@@ -817,10 +833,10 @@ function Settings({ onReplayTutorial }) {
           )}
           <div className="notification-row">
             <div className="notification-row-info">
-              <p className="notification-row-title">워치 수면 기록 보내기</p>
+              <p className="notification-row-title">워치 수면·걸음수 기록 보내기</p>
               <p className="notification-row-desc">
-                워치로 잰 수면 기록(잠든·일어난 시각, 수면 단계)을 헬스 커넥트에서 읽어 보내요.
-                수면 측정을 더 정확하게 만드는 연구에만 쓰고, 앱 화면이나 대화에는 쓰지 않아요
+                워치로 잰 수면 기록(잠든·일어난 시각, 수면 단계)과 하루 걸음수를 헬스 커넥트에서 읽어 보내요.
+                휴대폰 측정을 더 정확하게 만드는 연구에만 쓰고, 앱 화면이나 대화에는 쓰지 않아요
               </p>
               {watchSleepMessage && (
                 <p className="notification-row-desc" style={{ color: "#7A756B", marginTop: 6 }}>
@@ -832,7 +848,7 @@ function Settings({ onReplayTutorial }) {
               isOn={watchSleepOn}
               onClick={handleWatchSleep}
               disabled={watchSleepBusy}
-              label="워치 수면 기록 보내기"
+              label="워치 수면·걸음수 기록 보내기"
             />
           </div>
           <div className="notification-row">
@@ -844,6 +860,50 @@ function Settings({ onReplayTutorial }) {
               </p>
             </div>
           </div>
+        </section>
+      )}
+
+      {/* ───────── (아이폰) 수면 기록 카드 — 아이폰은 걸음수 연동이 없어 위 건강 데이터 카드가 안 보인다 ───────── */}
+      {isSleepSoundAvailable() && !isHealthSupported() && (
+        <section className="settings-card">
+          <h3 className="settings-card-title">수면 기록</h3>
+          <div className="notification-row">
+            <div className="notification-row-info">
+              <p className="notification-row-title">수면 기록</p>
+              <p className="notification-row-desc">
+                밤 9시에 알림을 보내요. 알림이나 홈의 [오늘 밤 측정 시작]을 누르고 휴대폰을 잠그면 소리로 잠을 재고,
+                아침에 잠금을 풀면 끝나요. 소리는 저장하지 않고 휴대폰 안에서만 분석해요
+              </p>
+              {sleepMessage && (
+                <p className="notification-row-desc" style={{ color: "#7A756B", marginTop: 6 }}>
+                  {sleepMessage}
+                </p>
+              )}
+            </div>
+            <ToggleSwitch isOn={sleepAutoOn} onClick={handleSleepAuto} disabled={sleepBusy} label="수면 기록" />
+          </div>
+          {isWatchSleepSupported() && (
+            <div className="notification-row">
+              <div className="notification-row-info">
+                <p className="notification-row-title">애플워치 수면·걸음수 기록 보내기</p>
+                <p className="notification-row-desc">
+                  애플워치로 잰 수면 기록(잠든·일어난 시각, 수면 단계)과 하루 걸음수를 건강 앱에서 읽어 보내요.
+                  휴대폰 측정을 더 정확하게 만드는 연구에만 쓰고, 앱 화면이나 대화에는 쓰지 않아요
+                </p>
+                {watchSleepMessage && (
+                  <p className="notification-row-desc" style={{ color: "#7A756B", marginTop: 6 }}>
+                    {watchSleepMessage}
+                  </p>
+                )}
+              </div>
+              <ToggleSwitch
+                isOn={watchSleepOn}
+                onClick={handleWatchSleep}
+                disabled={watchSleepBusy}
+                label="애플워치 수면·걸음수 기록 보내기"
+              />
+            </div>
+          )}
         </section>
       )}
 

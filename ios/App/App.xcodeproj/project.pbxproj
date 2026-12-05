@@ -16,6 +16,15 @@
 		504EC30F1FED79650016851F /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 504EC30E1FED79650016851F /* Assets.xcassets */; };
 		504EC3121FED79650016851F /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 504EC3101FED79650016851F /* LaunchScreen.storyboard */; };
 		50B271D11FEDC1A000F3C39B /* public in Resources */ = {isa = PBXBuildFile; fileRef = 50B271D01FEDC1A000F3C39B /* public */; };
+		A1C0FFEE5100000000000001 /* SleepEpoch.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C0FFEE5100000000000002 /* SleepEpoch.swift */; };
+		A1C0FFEE5100000000000003 /* SleepSoundDsp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C0FFEE5100000000000004 /* SleepSoundDsp.swift */; };
+		A1C0FFEE5100000000000005 /* SleepAnalyzer.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C0FFEE5100000000000006 /* SleepAnalyzer.swift */; };
+		A1C0FFEE5100000000000007 /* SleepAuto.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C0FFEE5100000000000008 /* SleepAuto.swift */; };
+		A1C0FFEE5100000000000009 /* NightSummary.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C0FFEE5100000000000010 /* NightSummary.swift */; };
+		A1C0FFEE5100000000000011 /* SensorEpoch.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C0FFEE5100000000000012 /* SensorEpoch.swift */; };
+		A1C0FFEE5100000000000013 /* SleepSessionStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C0FFEE5100000000000014 /* SleepSessionStore.swift */; };
+		A1C0FFEE5100000000000015 /* SleepRecorder.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C0FFEE5100000000000016 /* SleepRecorder.swift */; };
+		A1C0FFEE5100000000000017 /* SleepSoundPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C0FFEE5100000000000018 /* SleepSoundPlugin.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -30,6 +39,15 @@
 		504EC3131FED79650016851F /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		50B271D01FEDC1A000F3C39B /* public */ = {isa = PBXFileReference; lastKnownFileType = folder; path = public; sourceTree = "<group>"; };
 		958DCC722DB07C7200EA8C5F /* debug.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; name = debug.xcconfig; path = ../debug.xcconfig; sourceTree = SOURCE_ROOT; };
+		A1C0FFEE5100000000000002 /* SleepEpoch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SleepEpoch.swift; sourceTree = "<group>"; };
+		A1C0FFEE5100000000000004 /* SleepSoundDsp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SleepSoundDsp.swift; sourceTree = "<group>"; };
+		A1C0FFEE5100000000000006 /* SleepAnalyzer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SleepAnalyzer.swift; sourceTree = "<group>"; };
+		A1C0FFEE5100000000000008 /* SleepAuto.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SleepAuto.swift; sourceTree = "<group>"; };
+		A1C0FFEE5100000000000010 /* NightSummary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NightSummary.swift; sourceTree = "<group>"; };
+		A1C0FFEE5100000000000012 /* SensorEpoch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SensorEpoch.swift; sourceTree = "<group>"; };
+		A1C0FFEE5100000000000014 /* SleepSessionStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SleepSessionStore.swift; sourceTree = "<group>"; };
+		A1C0FFEE5100000000000016 /* SleepRecorder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SleepRecorder.swift; sourceTree = "<group>"; };
+		A1C0FFEE5100000000000018 /* SleepSoundPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SleepSoundPlugin.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -67,6 +85,7 @@
 				50379B222058CBB4000EE86E /* capacitor.config.json */,
 				504EC3071FED79650016851F /* AppDelegate.swift */,
 				A1C0FFEE00000000000000A2 /* AppleSignInPlugin.swift */,
+				A1C0FFEE510000000000FF01 /* Sleep */,
 				504EC30B1FED79650016851F /* Main.storyboard */,
 				504EC30E1FED79650016851F /* Assets.xcassets */,
 				504EC3101FED79650016851F /* LaunchScreen.storyboard */,
@@ -75,6 +94,22 @@
 				50B271D01FEDC1A000F3C39B /* public */,
 			);
 			path = App;
+			sourceTree = "<group>";
+		};
+		A1C0FFEE510000000000FF01 /* Sleep */ = {
+			isa = PBXGroup;
+			children = (
+				A1C0FFEE5100000000000002 /* SleepEpoch.swift */,
+				A1C0FFEE5100000000000004 /* SleepSoundDsp.swift */,
+				A1C0FFEE5100000000000006 /* SleepAnalyzer.swift */,
+				A1C0FFEE5100000000000008 /* SleepAuto.swift */,
+				A1C0FFEE5100000000000010 /* NightSummary.swift */,
+				A1C0FFEE5100000000000012 /* SensorEpoch.swift */,
+				A1C0FFEE5100000000000014 /* SleepSessionStore.swift */,
+				A1C0FFEE5100000000000016 /* SleepRecorder.swift */,
+				A1C0FFEE5100000000000018 /* SleepSoundPlugin.swift */,
+			);
+			path = Sleep;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -160,6 +195,15 @@
 			files = (
 				504EC3081FED79650016851F /* AppDelegate.swift in Sources */,
 				A1C0FFEE00000000000000A1 /* AppleSignInPlugin.swift in Sources */,
+				A1C0FFEE5100000000000001 /* SleepEpoch.swift in Sources */,
+				A1C0FFEE5100000000000003 /* SleepSoundDsp.swift in Sources */,
+				A1C0FFEE5100000000000005 /* SleepAnalyzer.swift in Sources */,
+				A1C0FFEE5100000000000007 /* SleepAuto.swift in Sources */,
+				A1C0FFEE5100000000000009 /* NightSummary.swift in Sources */,
+				A1C0FFEE5100000000000011 /* SensorEpoch.swift in Sources */,
+				A1C0FFEE5100000000000013 /* SleepSessionStore.swift in Sources */,
+				A1C0FFEE5100000000000015 /* SleepRecorder.swift in Sources */,
+				A1C0FFEE5100000000000017 /* SleepSoundPlugin.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -301,7 +345,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = App/App.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 6;
+				CURRENT_PROJECT_VERSION = 11;
 				DEVELOPMENT_TEAM = 38CQS8VUC4;
 				INFOPLIST_FILE = App/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
@@ -309,7 +353,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.0.1;
+				MARKETING_VERSION = 1.0.2;
 				OTHER_SWIFT_FLAGS = "$(inherited) \"-D\" \"COCOAPODS\" \"-DDEBUG\"";
 				PRODUCT_BUNDLE_IDENTIFIER = com.cheddar.care;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -325,7 +369,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = App/App.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 6;
+				CURRENT_PROJECT_VERSION = 11;
 				DEVELOPMENT_TEAM = 38CQS8VUC4;
 				INFOPLIST_FILE = App/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
@@ -333,7 +377,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.0.1;
+				MARKETING_VERSION = 1.0.2;
 				PRODUCT_BUNDLE_IDENTIFIER = com.cheddar.care;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "";

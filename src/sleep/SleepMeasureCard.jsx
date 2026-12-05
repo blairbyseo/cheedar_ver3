@@ -4,10 +4,20 @@
  * 측정은 '매일 밤 자동'(SleepRecordService) — 밤에 스스로 시작, 아침 첫 잠금 해제에 끝.
  * 그래서 홈에는 어젯밤 결과(또는 지금 재는 중)만 한 줄로 보여 주고, 아무것도 없으면 카드를 숨긴다.
  * 결과는 숫자와 시각만 보여 준다(설명 문구 없이 — 2026-11-08 사용자 결정). 평가·목표도 없이 사실만.
+ *
+ * 아이폰(2026-12-05): 밤에 한 번 시작을 눌러야 한다 — 수면 기록을 켠 사용자에게 카드를 항상 보여 주고(2026-12-06, 낮엔 흐린 버튼) 밤 구간(밤 9시~오전 9시)에
+ * [오늘 밤 측정 시작] 버튼을, 시작한 뒤에는 [오늘 측정 끝내기] 버튼을 보여 준다. 밤 9시 알림을 눌러도 시작된다.
  */
 import { useEffect, useState } from "react";
 import { App as CapApp } from "@capacitor/app";
-import { SLEEP_UPDATED_EVENT, getSleepStatus, loadLastSleepResult } from "./sleepSound";
+import {
+  SLEEP_UPDATED_EVENT,
+  getSleepStatus,
+  isSleepManualStart,
+  loadLastSleepResult,
+  startTonightSleep,
+  stopTonightSleep,
+} from "./sleepSound";
 import "./SleepMeasure.css";
 
 function hhmm(value) {
@@ -58,30 +68,76 @@ export default function SleepMeasureCard() {
     };
   }, []);
 
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState("");
+
+  const manual = isSleepManualStart();
   const running = !!status?.running;
-  if (!running && !last) return null;
+  const armed = manual && !!status?.autoArmed;
+  const canStart = manual && !!status?.canStartTonight;
+  // 아이폰: 수면 기록을 켠 사용자에게는 카드를 항상 보여 준다(2026-12-06) — 낮에는 흐린 버튼으로
+  const alwaysShow = manual && !!status?.autoEnabled;
+  if (!alwaysShow && !running && !last) return null;
+
+  async function handleStart() {
+    if (busy) return;
+    setBusy(true);
+    setNotice("");
+    const { status: st } = await startTonightSleep();
+    if (st === "denied") setNotice("마이크 권한이 필요해요. 아이폰 설정 → Cheddar 에서 마이크를 켜 주세요.");
+    else if (st === "failed") setNotice("마이크를 켜지 못했어요. 잠시 후 다시 눌러 주세요.");
+    setBusy(false);
+  }
+
+  async function handleStop() {
+    if (busy) return;
+    setBusy(true);
+    await stopTonightSleep().catch((err) => console.error("[SleepCard] 측정 끝내기 실패:", err));
+    setBusy(false);
+  }
+
+  // 아이폰 상태 문구 — 결과가 있으면 결과 아래에, 없으면 이 한 줄만
+  let manualLine = "";
+  if (alwaysShow) {
+    if (armed && running) manualLine = `${status.startedAt ? `${hhmm(status.startedAt)}부터 ` : ""}재고 있어요. 아침에 잠금을 풀면 끝나요`;
+    else if (armed) manualLine = "휴대폰을 잠그면 재기 시작해요. 아침에 잠금을 풀면 끝나요";
+    else if (running) manualLine = "측정이 멈췄어요. 다시 시작하면 이어서 재요";
+    else if (canStart) manualLine = "누르고 휴대폰을 잠그면 재기 시작해요. 소리는 저장하지 않아요";
+    else manualLine = "밤 9시부터 시작할 수 있어요";
+  }
 
   return (
     <section className="sleep-card" aria-label="수면">
       <div className="sleep-card-head">
         <h3>수면</h3>
-        {running && <span className="sleep-card-live">재는 중</span>}
+        {(manual ? armed : running) && <span className="sleep-card-live">{running ? "재는 중" : "준비됨"}</span>}
       </div>
-      {running ? (
+      {!manual && running && (
         <p className="sleep-card-desc">
           {status.startedAt ? `${hhmm(status.startedAt)}부터 ` : ""}재고 있어요
         </p>
-      ) : (
-        <>
-          <div className="sleep-card-result">
-            <span className="sleep-card-label">{nightLabel(last)}</span>
-            <strong>{formatMinutes(last.asleep_minutes)}</strong>
-            <span>
-              {hhmm(last.bed_start)} ~ {hhmm(last.wake_end)}
-            </span>
-          </div>
-        </>
       )}
+      {last && !armed && !(!manual && running) && (
+        <div className="sleep-card-result">
+          <span className="sleep-card-label">{nightLabel(last)}</span>
+          <strong>{formatMinutes(last.asleep_minutes)}</strong>
+          <span>
+            {hhmm(last.bed_start)} ~ {hhmm(last.wake_end)}
+          </span>
+        </div>
+      )}
+      {manualLine && <p className="sleep-card-desc">{manualLine}</p>}
+      {alwaysShow &&
+        (armed ? (
+          <button type="button" className="sleep-card-button sleep-card-button-sub" onClick={handleStop} disabled={busy}>
+            오늘 측정 끝내기
+          </button>
+        ) : (
+          <button type="button" className="sleep-card-button" onClick={handleStart} disabled={busy || !canStart}>
+            {busy ? "준비하는 중…" : "오늘 밤 측정 시작"}
+          </button>
+        ))}
+      {notice && <p className="sleep-card-desc">{notice}</p>}
     </section>
   );
 }

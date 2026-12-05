@@ -175,6 +175,14 @@ export async function readDailySteps(days = 7) {
       .sort((a, b) => (a.day < b.day ? -1 : 1));
   }
 
+  return readHealthAppDailySteps(days);
+}
+
+/**
+ * 건강 앱(Health Connect / HealthKit)의 일별 걸음수 합계 — 휴대폰·워치 걸음을 건강 앱이 중복 없이 합친 값.
+ * 아이폰의 걸음수 연동(꺼져 있음)과 '워치 기록 보내기'(참고 기록)가 쓴다.
+ */
+async function readHealthAppDailySteps(days) {
   const res = await Health.queryAggregated({
     dataType: "steps",
     startDate: rangeStart(days).toISOString(),
@@ -263,7 +271,7 @@ export function buildNightsFromSamples(samples) {
 }
 
 /** 최근 N일 수면 조각을 건강 앱에서 그대로 읽는다. */
-async function readSleepSamples(days) {
+async function readSleepSamples(days, limit = 500) {
   if (!isNativeApp()) return [];
   // 첫날 밤은 전날 저녁에 시작하므로 조회 시작을 하루 앞당긴다.
   const start = rangeStart(days);
@@ -272,7 +280,7 @@ async function readSleepSamples(days) {
     dataType: "sleep",
     startDate: start.toISOString(),
     endDate: new Date().toISOString(),
-    limit: 500,
+    limit,
     ascending: true,
   });
   return res?.samples || [];
@@ -284,6 +292,9 @@ export async function readNightlySleep(days = 7) {
 }
 
 // ───────────────────────── 워치 수면 기록(참고 보관) ─────────────────────────
+// 안드로이드는 갤럭시 워치(삼성 헬스 → Health Connect), 아이폰은 애플워치(건강 앱 = HealthKit).
+// 2026-12-06: 걸음수도 같은 토글로 참고 기록(POST /api/health/steps-reference)을 보낸다.
+// 아이폰은 걸음수·수면 연동(isHealthSupported)은 여전히 끄고, 이 워치 수면 읽기만 쓴다(2026-12-05).
 // 워치 등 건강 앱이 기록한 수면을 **단계 구간째** 서버에 올린다(POST /api/health/sleep-sessions).
 // 휴대폰 소리 측정과 같은 밤을 비교하기 위한 연구용이라, 올린 값은 **관리자 화면에서만** 본다 —
 // 회원 화면·채팅·리포트에는 쓰지 않고, 소리 측정 기록(/api/health/sleep)과도 섞이지 않는다.
@@ -293,6 +304,23 @@ export const WATCH_SLEEP_KEY = "health.watchSleep";
 const STAGE_NAMES = new Set(["awake", "light", "deep", "rem", "asleep", "inBed"]);
 const MAX_SESSIONS = 100;
 const MAX_STAGES = 2000;
+
+/** 워치 수면 기록 보내기를 쓸 수 있는 플랫폼인지 — 안드로이드·아이폰 앱. */
+export function isWatchSleepSupported() {
+  return isNativeApp() && ["android", "ios"].includes(Capacitor.getPlatform());
+}
+
+/** 워치 수면을 읽을 건강 앱(Health Connect / HealthKit)을 이 기기에서 쓸 수 있는지. */
+export async function checkWatchSleepAvailable() {
+  if (!isWatchSleepSupported()) return { available: false, reason: "web" };
+  try {
+    const res = await Health.isAvailable();
+    return { available: !!res?.available, reason: res?.reason || "" };
+  } catch (err) {
+    console.error("[Health] isAvailable 실패:", err);
+    return { available: false, reason: String(err?.message || err) };
+  }
+}
 
 export function isWatchSleepEnabled() {
   try {
@@ -346,48 +374,130 @@ export function buildReferenceSessions(samples) {
   return out.slice(-MAX_SESSIONS);
 }
 
-async function hasSleepReadPermission() {
+// 아이폰 건강 앱은 수면을 '단계 하나 = 조각 하나'로 준다(밤 하나가 수십 조각). 같은 출처의 조각이
+// 이만큼 안 끊기고 이어지면 한 번의 잠으로 묶는다.
+const HEALTHKIT_SESSION_GAP_MS = 60 * 60 * 1000;
+const ASLEEP_STAGES = new Set(["light", "deep", "rem", "asleep"]);
+
+/**
+ * (아이폰) 건강 앱 수면 조각 → 서버에 올릴 기록 목록. 출처(기기)별로 시간순 정렬 후, 1시간 넘게 끊기지 않은
+ * 조각들을 한 기록으로 묶고 각 조각을 단계 구간으로 담는다. 잔 단계가 하나도 없는 묶음(침대에 있음만)은 뺀다.
+ * 기기 이름("홍길동의 Apple Watch")에는 사람 이름이 들어가므로 보내지 않고, 기기 종류만 watch/phone 으로 보낸다.
+ * 반환 모양은 buildReferenceSessions 와 같다.
+ */
+export function buildReferenceSessionsFromHealthKit(samples) {
+  const bySource = new Map();
+  for (const s of samples) {
+    const start = new Date(s?.startDate);
+    const end = new Date(s?.endDate);
+    if (!(end > start) || !STAGE_NAMES.has(s?.sleepState)) continue;
+    const key = s?.sourceId || s?.sourceName || "";
+    if (!bySource.has(key)) bySource.set(key, []);
+    bySource.get(key).push({ start, end, stage: s.sleepState, sourceId: s?.sourceId, sourceName: s?.sourceName });
+  }
+  const out = [];
+  for (const list of bySource.values()) {
+    list.sort((a, b) => a.start - b.start);
+    let group = null;
+    const flush = () => {
+      if (!group || !group.stages.some((st) => ASLEEP_STAGES.has(st.stage))) return;
+      const name = String(group.sourceName || "");
+      out.push({
+        day: localDayString(group.end),
+        start: group.start.toISOString(),
+        end: group.end.toISOString(),
+        source_name: group.sourceId ? String(group.sourceId).slice(0, 128) : null,
+        device_type: /watch/i.test(name) ? "watch" : /iphone/i.test(name) ? "phone" : null,
+        stages: group.stages.slice(0, MAX_STAGES).map((st) => ({
+          start: st.start.toISOString(),
+          end: st.end.toISOString(),
+          stage: st.stage,
+        })),
+      });
+    };
+    for (const piece of list) {
+      if (group && piece.start - group.end < HEALTHKIT_SESSION_GAP_MS) {
+        group.stages.push(piece);
+        if (piece.end > group.end) group.end = piece.end;
+      } else {
+        flush();
+        group = { start: piece.start, end: piece.end, sourceId: piece.sourceId, sourceName: piece.sourceName, stages: [piece] };
+      }
+    }
+    flush();
+  }
+  out.sort((a, b) => (a.start < b.start ? -1 : 1));
+  return out.slice(-MAX_SESSIONS);
+}
+
+/** 워치 기록 읽기 권한 — { sleep, steps }. 걸음수는 2026-12-06 추가라, 그 전에 켠 사용자는 수면만 있을 수 있다. */
+async function watchReadPermissions() {
   try {
-    return authorizedSet(await Health.checkAuthorization({ read: ["sleep"] })).has("sleep");
+    const got = authorizedSet(await Health.checkAuthorization({ read: ["sleep", "steps"] }));
+    return { sleep: got.has("sleep"), steps: got.has("steps") };
   } catch {
-    return false; // Health Connect 미설치 등
+    return { sleep: false, steps: false }; // Health Connect 미설치 등
   }
 }
 
 let lastWatchSleepSyncAt = 0;
 
-/** 워치 수면 보내기가 켜져 있고 권한이 있으면 올린다. 앱 진입·복귀 시 호출. 반환: 서버 응답 | null */
+/**
+ * 워치 기록 보내기가 켜져 있고 권한이 있으면 수면·걸음수 참고 기록을 올린다. 앱 진입·복귀 시 호출.
+ * 수면과 걸음수는 서로 독립 — 한쪽이 실패하거나 권한이 없어도 다른 쪽은 올린다.
+ * 반환: { saved: 수면 기록 수, stepsSaved: 걸음수 날짜 수 } | null
+ */
 export async function syncWatchSleepIfEnabled({ force = false } = {}) {
-  if (!isHealthSupported() || !isWatchSleepEnabled()) return null;
+  if (!isWatchSleepSupported() || !isWatchSleepEnabled()) return null;
   if (!force && Date.now() - lastWatchSleepSyncAt < SYNC_MIN_INTERVAL_MS) return null;
   lastWatchSleepSyncAt = Date.now();
-  try {
-    if (!(await hasSleepReadPermission())) return null;
-    // 삼성 헬스 → Health Connect 는 늦게 넘어올 수 있어 매번 최근 7일을 다시 올린다(같은 기록은 덮어씀)
-    const sessions = buildReferenceSessions(await readSleepSamples(7));
-    if (sessions.length === 0) return { saved: 0 };
-    return await post("/api/health/sleep-sessions", { source: sleepSourceName(), sessions });
-  } catch (err) {
-    console.error("[Health] 워치 수면 기록 전송 실패:", err);
-    return null;
+  const perm = await watchReadPermissions();
+  if (!perm.sleep && !perm.steps) return null;
+  const out = { saved: 0, stepsSaved: 0 };
+  // 삼성 헬스 → Health Connect 는 늦게 넘어올 수 있어 매번 최근 7일을 다시 올린다(같은 기록은 덮어씀)
+  if (perm.sleep) {
+    try {
+      const sessions = isAndroid()
+        ? buildReferenceSessions(await readSleepSamples(7))
+        : buildReferenceSessionsFromHealthKit(await readSleepSamples(7, 3000));
+      if (sessions.length > 0) {
+        out.saved = (await post("/api/health/sleep-sessions", { source: sleepSourceName(), sessions }))?.saved ?? 0;
+      }
+    } catch (err) {
+      console.error("[Health] 워치 수면 기록 전송 실패:", err);
+    }
   }
+  // 걸음수 참고 기록(2026-12-06) — 회원에게 보이는 걸음수(폰 센서)와 따로, 관리자 비교용으로만 저장된다
+  if (perm.steps) {
+    try {
+      const days = (await readHealthAppDailySteps(7)).filter((d) => d.steps > 0);
+      if (days.length > 0) {
+        out.stepsSaved = (await post("/api/health/steps-reference", { source: sleepSourceName(), days }))?.saved ?? 0;
+      }
+    } catch (err) {
+      console.error("[Health] 워치 걸음수 전송 실패:", err);
+    }
+  }
+  return out;
 }
 
 /**
- * 워치 수면 보내기 켜기/끄기. 켤 때 Health Connect 수면 읽기 권한을 묻는다.
- * 반환: { status: "on" | "off" | "denied" | "unavailable", saved? }
+ * 워치 기록 보내기 켜기/끄기. 켤 때 건강 앱(Health Connect / HealthKit)의 수면·걸음수 읽기 권한을 묻는다.
+ * 반환: { status: "on" | "off" | "denied" | "unavailable", saved?, stepsSaved? }
  */
 export async function setWatchSleep(enabled) {
   if (!enabled) {
     setWatchSleepEnabled(false);
     return { status: "off" };
   }
-  if (!isHealthSupported() || !(await checkHealthAvailable()).available) return { status: "unavailable" };
-  const got = authorizedSet(await Health.requestAuthorization({ read: ["sleep"] }));
-  if (!got.has("sleep")) return { status: "denied" };
+  if (!isWatchSleepSupported() || !(await checkWatchSleepAvailable()).available) return { status: "unavailable" };
+  // 아이폰은 사용자가 거절했는지 앱이 알 수 없다(HealthKit 정책) — 권한 창이 한 번 떴으면 허용으로 보이고,
+  // 거절했다면 읽히는 기록이 0개일 뿐이다
+  const got = authorizedSet(await Health.requestAuthorization({ read: ["sleep", "steps"] }));
+  if (!got.has("sleep") && !got.has("steps")) return { status: "denied" };
   setWatchSleepEnabled(true);
   const res = await syncWatchSleepIfEnabled({ force: true });
-  return { status: "on", saved: res?.saved ?? 0 };
+  return { status: "on", saved: res?.saved ?? 0, stepsSaved: res?.stepsSaved ?? 0 };
 }
 
 // ───────────────────────── 서버 동기화 ─────────────────────────

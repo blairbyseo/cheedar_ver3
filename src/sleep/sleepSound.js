@@ -7,9 +7,14 @@
  *       (잔 시간·잠든 시각·일어난 시각) → 서버 전송. 소리 자체는 어디에도 저장·전송하지 않는다.
  * 판정 방식은 DeltaSleep(MIT)을 옮긴 것 — android/app/src/main/java/com/cheddar/care/sleep/ 참고.
  *
- * 안드로이드 앱에서만 동작. 웹·iOS 에서는 모든 함수가 아무 일도 하지 않는다.
+ * 안드로이드·아이폰 앱에서 동작(웹에서는 모든 함수가 아무 일도 하지 않는다). 판정은 두 플랫폼이 같다
+ * (ios/App/App/Sleep/ 은 안드로이드 코드를 그대로 옮긴 것).
+ * 아이폰만 다른 점: 앱이 백그라운드에 있으면 마이크를 새로 켤 수 없어, 밤에 한 번 '측정 시작'을 눌러야 한다
+ * — 홈 수면 카드의 [오늘 밤 측정 시작] 버튼, 또는 밤 9시 알림을 누르면 시작(startTonightSleep).
  */
 import { Capacitor, registerPlugin } from "@capacitor/core";
+import { LocalNotifications } from "@capacitor/local-notifications";
+import { ensureNotificationPermission } from "../notifications/mealReminders";
 
 const SleepSound = registerPlugin("SleepSound");
 
@@ -24,7 +29,66 @@ export const SLEEP_UPDATED_EVENT = "cheddar:sleep-updated";
 export const HEALTH_UPDATED_EVENT = "cheddar:health-updated";
 
 export function isSleepSoundAvailable() {
-  return Capacitor.isNativePlatform() && Capacitor.getPlatform() === "android";
+  return Capacitor.isNativePlatform() && ["android", "ios"].includes(Capacitor.getPlatform());
+}
+
+/** 아이폰인지 — 밤마다 시작을 눌러야 하는 방식이라 화면 문구·버튼이 다르다. */
+export function isSleepManualStart() {
+  return Capacitor.isNativePlatform() && Capacitor.getPlatform() === "ios";
+}
+
+// 아이폰 밤 9시 알림 — 누르면 오늘 밤 측정을 시작한다(App.jsx 의 알림 리스너 → startTonightSleep)
+const SLEEP_NIGHT_NOTIFICATION_ID = 1201;
+export const SLEEP_NIGHT_NOTIFICATION_EXTRA = "sleep-start";
+
+async function scheduleNightReminder() {
+  if (!(await ensureNotificationPermission())) return false;
+  await LocalNotifications.cancel({ notifications: [{ id: SLEEP_NIGHT_NOTIFICATION_ID }] });
+  await LocalNotifications.schedule({
+    notifications: [
+      {
+        id: SLEEP_NIGHT_NOTIFICATION_ID,
+        title: "오늘 밤 수면을 잴까요?",
+        body: "알림을 누르면 측정을 준비해요. 휴대폰을 잠그고 주무시면 재기 시작해요",
+        extra: { sleep: SLEEP_NIGHT_NOTIFICATION_EXTRA },
+        schedule: { on: { hour: 21, minute: 0, second: 0 }, allowWhileIdle: true },
+      },
+    ],
+  });
+  return true;
+}
+
+async function cancelNightReminder() {
+  await LocalNotifications.cancel({ notifications: [{ id: SLEEP_NIGHT_NOTIFICATION_ID }] });
+}
+
+/**
+ * (아이폰) 오늘 밤 측정 시작 — 마이크를 켜 두고, 휴대폰이 잠기면 재기 시작한다.
+ * 반환: { status: "started" | "not-night" | "denied" | "off" | "failed" | "unavailable" }
+ */
+export async function startTonightSleep() {
+  if (!isSleepManualStart()) return { status: "unavailable" };
+  try {
+    await SleepSound.startTonight();
+    return { status: "started" };
+  } catch (err) {
+    const code = err?.code;
+    if (code === "NOT_NIGHT") return { status: "not-night" };
+    if (code === "NO_PERMISSION") return { status: "denied" };
+    if (code === "AUTO_OFF") return { status: "off" };
+    console.error("[SleepSound] 오늘 밤 측정 시작 실패:", err);
+    return { status: "failed" };
+  } finally {
+    window.dispatchEvent(new Event(SLEEP_UPDATED_EVENT));
+  }
+}
+
+/** (아이폰) 오늘 측정 끝내기 — 재던 기록이 있으면 결과를 만들고 마이크를 끈다. */
+export async function stopTonightSleep() {
+  if (!isSleepManualStart()) return;
+  await SleepSound.stopTonight();
+  window.dispatchEvent(new Event(SLEEP_UPDATED_EVENT));
+  uploadPendingNights();
 }
 
 export function sleepMicWasUsed() {
@@ -78,13 +142,32 @@ export async function setAutoSleep(enabled) {
     }
   }
   await SleepSound.setAutoMode({ enabled });
+  if (isSleepManualStart()) {
+    // 알림을 거절해도 기록은 켜진다 — 홈 카드 버튼으로 시작할 수 있다
+    try {
+      if (enabled) await scheduleNightReminder();
+      else await cancelNightReminder();
+    } catch (err) {
+      console.error("[SleepSound] 밤 9시 알림 예약 실패:", err);
+    }
+  }
   return { status: enabled ? "on" : "off" };
 }
 
-/** 앱이 열릴 때마다 — 자동 기록이 꺼져 있으면(재부팅 등) 다시 켠다. */
+/** 앱이 열릴 때마다 — 자동 기록이 꺼져 있으면(재부팅 등) 다시 켠다. 아이폰은 밤 9시 알림 예약만 맞춘다. */
 export async function ensureAutoSleep() {
   if (!isSleepSoundAvailable()) return null;
   try {
+    if (isSleepManualStart()) {
+      const st = await SleepSound.getStatus();
+      if (st?.autoEnabled) {
+        const { notifications = [] } = await LocalNotifications.getPending();
+        if (!notifications.some((n) => n.id === SLEEP_NIGHT_NOTIFICATION_ID)) {
+          const perm = await LocalNotifications.checkPermissions();
+          if (perm.display === "granted") await scheduleNightReminder();
+        }
+      }
+    }
     return await SleepSound.ensureAuto();
   } catch (err) {
     console.error("[SleepSound] 자동 기록 다시 켜기 실패:", err);

@@ -16,7 +16,8 @@
       "@capacitor/app",
       "@capacitor/browser",
       "@capacitor/local-notifications",
-      "@capawesome/capacitor-app-update"
+      "@capawesome/capacitor-app-update",
+      "@capgo/capacitor-health"
     ]
   }
 }
