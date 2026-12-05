@@ -55,7 +55,7 @@
 	<key>NSCameraUsageDescription</key>
 	<string>식단 사진을 촬영해 기록하기 위해 카메라를 사용합니다.</string>
 	<key>NSHealthShareUsageDescription</key>
-	<string>애플워치로 잰 수면 기록(잠든·일어난 시각, 수면 단계)과 하루 걸음수를 읽어, 휴대폰 측정이 잘 되는지 견주어 보는 연구에만 씁니다. 앱 화면이나 대화에는 쓰지 않습니다.</string>
+	<string>애플워치로 잰 수면 기록(잠든·일어난 시각, 수면 단계)과 하루 걸음수를 읽어, 휴대폰 수면·걸음수 측정이 정확한지 확인하고 개선하는 데에만 씁니다. 앱 화면이나 대화에는 쓰지 않습니다.</string>
 	<!-- 앱은 건강 앱에 쓰지 않지만, 건강 플러그인(@capgo/capacitor-health)이 쓰기 API 를 포함하고 있어
 	     App Store 업로드 검사(ITMS-90683)가 이 문구를 요구한다. -->
 	<key>NSHealthUpdateUsageDescription</key>

@@ -836,7 +836,7 @@ function Settings({ onReplayTutorial }) {
               <p className="notification-row-title">워치 수면·걸음수 기록 보내기</p>
               <p className="notification-row-desc">
                 워치로 잰 수면 기록(잠든·일어난 시각, 수면 단계)과 하루 걸음수를 헬스 커넥트에서 읽어 보내요.
-                휴대폰 측정을 더 정확하게 만드는 연구에만 쓰고, 앱 화면이나 대화에는 쓰지 않아요
+                휴대폰 측정이 정확한지 확인하고 개선하는 데에만 쓰고, 앱 화면이나 대화에는 쓰지 않아요
               </p>
               {watchSleepMessage && (
                 <p className="notification-row-desc" style={{ color: "#7A756B", marginTop: 6 }}>
@@ -888,7 +888,7 @@ function Settings({ onReplayTutorial }) {
                 <p className="notification-row-title">애플워치 수면·걸음수 기록 보내기</p>
                 <p className="notification-row-desc">
                   애플워치로 잰 수면 기록(잠든·일어난 시각, 수면 단계)과 하루 걸음수를 건강 앱에서 읽어 보내요.
-                  휴대폰 측정을 더 정확하게 만드는 연구에만 쓰고, 앱 화면이나 대화에는 쓰지 않아요
+                  휴대폰 측정이 정확한지 확인하고 개선하는 데에만 쓰고, 앱 화면이나 대화에는 쓰지 않아요
                 </p>
                 {watchSleepMessage && (
                   <p className="notification-row-desc" style={{ color: "#7A756B", marginTop: 6 }}>
