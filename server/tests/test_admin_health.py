@@ -17,6 +17,7 @@ from app.models.meal import Meal
 from app.models.points import PointHistory
 from app.models.safety import SafetyEvent
 from app.models.sleep_reference import SleepReferenceSession
+from app.models.step_reference import StepReferenceDay
 from app.models.user import User
 
 TODAY = date(2026, 11, 9)
@@ -40,6 +41,7 @@ def db_session():
             DailySteps.__table__,
             DailySleep.__table__,
             SleepReferenceSession.__table__,
+            StepReferenceDay.__table__,
             Meal.__table__,
             ChatMessage.__table__,
             PointHistory.__table__,

@@ -17,6 +17,13 @@ class StepsSyncIn(BaseModel):
     days: list[DailyStepsIn] = Field(min_length=1, max_length=31)
 
 
+class StepReferenceSyncIn(BaseModel):
+    """워치 등 건강 앱의 최근 며칠치 일별 걸음수 — 참고 기록(관리자 비교용)."""
+
+    source: str = Field(default="health_connect", max_length=32)
+    days: list[DailyStepsIn] = Field(min_length=1, max_length=31)
+
+
 class StepsSyncOut(BaseModel):
     saved: int
     latest_day: DateType | None = None

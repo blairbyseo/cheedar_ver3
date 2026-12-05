@@ -153,9 +153,10 @@ def test_withdraw_deletes_reference_sessions(client, db_session, monkeypatch):
 
     from app.models.daily_steps import DailySteps
     from app.models.meal import Meal
+    from app.models.step_reference import StepReferenceDay
     from app.services import account
 
-    for model in (DailySteps, Meal):
+    for model in (DailySteps, Meal, StepReferenceDay):
         model.__table__.create(session.get_bind(), checkfirst=True)
     account.anonymize_user(session, user)
     assert session.query(SleepReferenceSession).count() == 0

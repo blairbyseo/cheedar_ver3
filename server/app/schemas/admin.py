@@ -171,6 +171,7 @@ class AdminHealthDay(BaseModel):
     day: date
     steps: int | None = None
     steps_source: str | None = None       # phone_sensor | health_connect | healthkit
+    watch_steps: int | None = None        # 워치 등 건강 앱 걸음수(참고 기록) — 없으면 None
     asleep_minutes: int | None = None
     bed_start: datetime | None = None     # 잠든 시각
     wake_end: datetime | None = None      # 일어난 시각
@@ -252,6 +253,7 @@ class AdminHealthDailyRow(BaseModel):
     apnea_total: int = 0
     hypopnea_total: int = 0
     watch_users: int = 0                  # 그날 워치 수면 기록이 들어온 회원 수(참고 기록)
+    watch_steps_users: int = 0            # 그날 건강 앱 걸음수(참고 기록)가 들어온 회원 수
 
 
 class AdminHealthUserRow(BaseModel):
@@ -313,9 +315,27 @@ class AdminSleepCompareRow(BaseModel):
     phone_awake_minutes: int | None = None
 
 
+class AdminStepsCompareRow(BaseModel):
+    """같은 날(회원·날짜)의 휴대폰 센서 걸음수와 건강 앱(워치 포함) 걸음수 — 걸음수 탭 비교 표 한 줄.
+
+    건강 앱 기록이 있는 날만 나온다. phone_steps 는 그날 휴대폰 걸음 기록이 없으면 None.
+    """
+
+    id: int                               # 회원 PK (상세 화면 이동용)
+    user_id: str
+    nickname: str | None = None
+    day: date
+    watch_source: str                     # health_connect | healthkit
+    watch_steps: int
+    phone_steps: int | None = None
+    phone_source: str | None = None
+
+
 class AdminHealthOverview(BaseModel):
     today: date                           # KST 오늘 — 프론트가 '며칠째 끊김' 계산할 기준
     daily: list[AdminHealthDailyRow]      # 최신 날짜부터
     users: list[AdminHealthUserRow]       # 가장 오래 끊긴 회원부터
     # 워치 기록이 있는 밤 — 최신 날짜부터. 폰 마이크 측정이 잘 되는지 견주어 보는 용도
     sleep_compare: list[AdminSleepCompareRow] = []
+    # 건강 앱 걸음수가 있는 날 — 최신 날짜부터. 휴대폰 센서 걸음수와 견주어 보는 용도
+    steps_compare: list[AdminStepsCompareRow] = []

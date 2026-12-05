@@ -21,6 +21,7 @@ from app.core.deps import get_current_user
 from app.models.daily_sleep import DailySleep
 from app.models.daily_steps import DailySteps
 from app.models.sleep_reference import SleepReferenceSession
+from app.models.step_reference import StepReferenceDay
 from app.models.user import User
 from app.schemas.health import (
     HealthGreetingOut,
@@ -29,6 +30,7 @@ from app.schemas.health import (
     SleepReferenceSyncIn,
     SleepReferenceSyncOut,
     SleepSyncIn,
+    StepReferenceSyncIn,
     StepsSyncIn,
     StepsSyncOut,
 )
@@ -198,6 +200,47 @@ def sync_sleep_reference(
         row.stages = stages
     db.commit()
     return SleepReferenceSyncOut(saved=len(wanted))
+
+
+@router.post("/steps-reference", response_model=StepsSyncOut)
+def sync_steps_reference(
+    payload: StepReferenceSyncIn,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> StepsSyncOut:
+    """워치 등 건강 앱의 일별 걸음수를 참고용으로 보관한다(2026-12-06).
+
+    daily_steps(회원에게 보이는 걸음수 — 휴대폰 센서)는 건드리지 않는다. (회원, 날짜, 출처)마다 한 줄,
+    같은 날은 덮어쓴다 — 건강 앱이 늦게 채워 넣은 값을 앱이 다시 올리기 때문.
+    """
+    today = kst_today()
+    oldest = today - timedelta(days=_MAX_BACKFILL_DAYS)
+    wanted = {
+        d.day: d.steps
+        for d in payload.days
+        if oldest <= d.day <= today + timedelta(days=1)  # 폰 시간대가 KST 보다 앞설 수 있어 +1일 허용
+    }
+    if not wanted:
+        return StepsSyncOut(saved=0, latest_day=None)
+
+    existing = {
+        row.day: row
+        for row in db.execute(
+            select(StepReferenceDay).where(
+                StepReferenceDay.user_id == current_user.id,
+                StepReferenceDay.source == payload.source,
+                StepReferenceDay.day.in_(list(wanted)),
+            )
+        ).scalars()
+    }
+    for day, steps in wanted.items():
+        row = existing.get(day)
+        if row is None:
+            row = StepReferenceDay(user_id=current_user.id, day=day, source=payload.source)
+            db.add(row)
+        row.steps = steps
+    db.commit()
+    return StepsSyncOut(saved=len(wanted), latest_day=max(wanted))
 
 
 def _as_utc(dt: datetime) -> datetime:

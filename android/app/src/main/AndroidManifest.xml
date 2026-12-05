@@ -90,10 +90,10 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
-    <!-- 걸음수는 더 이상 Health Connect 에서 읽지 않는다(2026-11-08, 삼성 헬스→HC 지연·누락 때문에 센서로 교체). -->
-    <uses-permission android:name="android.permission.health.READ_STEPS" tools:node="remove" />
+    <!-- 회원에게 보이는 걸음수는 Health Connect 가 아니라 폰 센서다(2026-11-08, 삼성 헬스→HC 지연·누락 때문에 교체).
+         READ_STEPS 는 '워치 기록 보내기'(참고 기록, 관리자 비교용)에서만 다시 쓴다(2026-12-06). -->
 
-    <!-- Health Connect: 이제 수면(READ_SLEEP)만 쓴다(호흡음 수면 측정으로 바꾸면 이것도 제거 예정). @capgo/capacitor-health 가 자기 매니페스트에
+    <!-- Health Connect: 수면(READ_SLEEP)·걸음수(READ_STEPS) 읽기만 쓴다 — 둘 다 워치 참고 기록용. @capgo/capacitor-health 가 자기 매니페스트에
          심박·체중·혈압 등 40여 개 권한을 선언하므로, 머지 단계에서 전부 제거해 Play 심사
          (건강 앱 신고서)에 수면만 보이게 한다. 데이터 유형을 늘리면 여기서 풀 것. -->
     <uses-permission android:name="android.permission.health.WRITE_STEPS" tools:node="remove" />

@@ -13,6 +13,7 @@ from app.main import app
 from app.models.chat import ChatMessage
 from app.models.daily_sleep import DailySleep
 from app.models.sleep_reference import SleepReferenceSession
+from app.models.step_reference import StepReferenceDay
 from app.models.daily_steps import DailySteps
 from app.models.meal import Meal, MealType
 from app.models.points import PointHistory
@@ -32,6 +33,7 @@ def ctx(monkeypatch):
             DailySteps.__table__,
             DailySleep.__table__,
             SleepReferenceSession.__table__,
+            StepReferenceDay.__table__,
             ChatMessage.__table__,
             PointHistory.__table__,
         ],

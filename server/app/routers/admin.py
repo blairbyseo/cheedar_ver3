@@ -17,6 +17,7 @@ from app.services.account import anonymize_user
 from app.models.chat import ChatMessage, ChatRole
 from app.models.daily_sleep import DailySleep
 from app.models.sleep_reference import SleepReferenceSession
+from app.models.step_reference import StepReferenceDay
 from app.models.daily_steps import DailySteps
 from app.models.inquiry import Inquiry
 from app.models.invite_code import InviteCode, normalize_code
@@ -38,6 +39,7 @@ from app.schemas.admin import (
     AdminHealthDailyRow,
     AdminHealthDay,
     AdminHealthOverview,
+    AdminStepsCompareRow,
     AdminHealthUserRow,
     AdminUserDetail,
     AdminReferenceSleep,
@@ -715,6 +717,17 @@ def get_user_health(
         ).scalars()
     }
 
+    # 건강 앱 걸음수(참고 기록) — 같은 날 출처가 여럿이면(기기 변경) 큰 값
+    watch_steps: dict = {}
+    for r in db.execute(
+        select(StepReferenceDay).where(
+            StepReferenceDay.user_id == user_id,
+            StepReferenceDay.day >= start,
+            StepReferenceDay.day <= today,
+        )
+    ).scalars():
+        watch_steps[r.day] = max(watch_steps.get(r.day, 0), r.steps)
+
     rows: list[AdminHealthDay] = []
     for i in range(days):
         d = today - timedelta(days=i)
@@ -724,6 +737,7 @@ def get_user_health(
                 day=d,
                 steps=st.steps if st else None,
                 steps_source=st.source if st else None,
+                watch_steps=watch_steps.get(d),
                 asleep_minutes=sl.asleep_minutes if sl else None,
                 bed_start=sl.bed_start if sl else None,
                 wake_end=sl.wake_end if sl else None,
@@ -894,6 +908,15 @@ def health_overview(
         if best is None or totals["asleep_minutes"] > best[1]["asleep_minutes"]:
             watch_by_day[r.day][r.user_id] = (r, totals)
 
+    # 건강 앱 걸음수(참고 기록) — (날짜, 회원)마다 출처가 여럿이면 큰 값 하나
+    watch_steps_by_day: dict = {}
+    for r in db.execute(
+        select(StepReferenceDay).where(StepReferenceDay.day >= start, StepReferenceDay.day <= today)
+    ).scalars():
+        best = watch_steps_by_day.setdefault(r.day, {}).get(r.user_id)
+        if best is None or r.steps > best.steps:
+            watch_steps_by_day[r.day][r.user_id] = r
+
     def _mean(rows, field, digits=None):
         vals = [getattr(r, field) for r in rows if getattr(r, field) is not None]
         if not vals:
@@ -917,6 +940,7 @@ def health_overview(
                 avg_asleep_minutes=round(sl["sum"] / sl["n"]) if sl["n"] else None,
                 odd_sleep_count=sl["odd"],
                 watch_users=len(watch_by_day.get(d, {})),
+                watch_steps_users=len(watch_steps_by_day.get(d, {})),
                 **_sleep_detail_summary(detail_by_day.get(d, []), _mean),
             )
         )
@@ -1037,7 +1061,47 @@ def health_overview(
                         phone_awake_minutes=ph.awake_minutes if ph else None,
                     )
                 )
-    return AdminHealthOverview(today=today, daily=daily, users=users, sleep_compare=compare)
+    # 같은 날의 휴대폰 센서 걸음수 ↔ 건강 앱 걸음수
+    steps_compare: list[AdminStepsCompareRow] = []
+    ws_user_ids = {uid for by_user in watch_steps_by_day.values() for uid in by_user}
+    if ws_user_ids:
+        members = {
+            u.id: u
+            for u in db.execute(
+                select(User).where(User.id.in_(ws_user_ids), User.deleted_at.is_(None))
+            ).scalars()
+        }
+        phone_steps = {
+            (r.user_id, r.day): r
+            for r in db.execute(
+                select(DailySteps).where(
+                    DailySteps.user_id.in_(ws_user_ids),
+                    DailySteps.day >= start,
+                    DailySteps.day <= today,
+                )
+            ).scalars()
+        }
+        for d in sorted(watch_steps_by_day, reverse=True):
+            for uid, w in sorted(watch_steps_by_day[d].items()):
+                u = members.get(uid)
+                if u is None:
+                    continue
+                ph = phone_steps.get((uid, d))
+                steps_compare.append(
+                    AdminStepsCompareRow(
+                        id=u.id,
+                        user_id=u.user_id,
+                        nickname=u.nickname,
+                        day=d,
+                        watch_source=w.source,
+                        watch_steps=w.steps,
+                        phone_steps=ph.steps if ph else None,
+                        phone_source=ph.source if ph else None,
+                    )
+                )
+    return AdminHealthOverview(
+        today=today, daily=daily, users=users, sleep_compare=compare, steps_compare=steps_compare
+    )
 
 
 @router.get("/users/{user_id}/points", response_model=list[PointHistoryItem])

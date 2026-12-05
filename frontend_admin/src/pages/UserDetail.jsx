@@ -425,6 +425,7 @@ function HealthTab({ userId }) {
                   <th>날짜</th>
                   <th className="num">걸음수</th>
                   <th>걸음 출처</th>
+                  <th className="num">워치(건강 앱) 걸음</th>
                   <th className="num">잔 시간</th>
                   <th>잠든 시각</th>
                   <th>일어난 시각</th>
@@ -451,6 +452,9 @@ function HealthTab({ userId }) {
                       </td>
                       <td className="health-source">
                         {STEPS_SOURCE_LABELS[d.steps_source] || d.steps_source || ""}
+                      </td>
+                      <td className="num">
+                        {d.watch_steps != null ? d.watch_steps.toLocaleString() : <span className="health-missing">—</span>}
                       </td>
                       <td
                         className={`num${odd ? " health-odd" : ""}`}

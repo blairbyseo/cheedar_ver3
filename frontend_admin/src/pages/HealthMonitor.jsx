@@ -282,6 +282,74 @@ function StepsView({ data }) {
         걸음 데이터를 한 번이라도 보낸 회원만 나와요. 가장 오래 끊긴 회원이 위에 있고, 줄을 누르면 회원 상세의 걸음·수면
         탭에서 날짜별로 볼 수 있어요.
       </p>
+
+      <StepsCompare rows={data.steps_compare || []} onOpen={(id) => navigate(`/users/${id}`)} />
+    </>
+  );
+}
+
+const WATCH_STEPS_SOURCE_LABELS = { health_connect: "헬스 커넥트", healthkit: "건강 앱(iOS)" };
+
+/** 같은 날의 휴대폰 센서 걸음수 ↔ 건강 앱(워치 포함) 걸음수 — 참고 기록 비교(2026-12-06). */
+function StepsCompare({ rows, onOpen }) {
+  const both = rows.filter((r) => r.phone_steps != null);
+  const meanAbs = both.length
+    ? Math.round(both.reduce((sum, r) => sum + Math.abs(r.phone_steps - r.watch_steps), 0) / both.length)
+    : null;
+  return (
+    <>
+      <h2 className="dashboard-section-title">폰 센서 ↔ 워치(건강 앱) 걸음수 (같은 날)</h2>
+      {rows.length === 0 ? (
+        <p className="muted health-note">
+          이 기간에 받은 건강 앱 걸음수가 없어요. 회원이 앱에서 워치 기록 보내기를 허용하면 여기에 나와요.
+        </p>
+      ) : (
+        <>
+          <p className="muted health-note">
+            건강 앱 걸음수가 있는 날 {rows.length}개 · 폰 센서와 둘 다 있는 날 {both.length}개
+            {meanAbs != null && ` · 차이 평균 ${meanAbs.toLocaleString()}보`}
+          </p>
+          <div className="table-wrap">
+            <table className="data-table health-table">
+              <thead>
+                <tr>
+                  <th>회원</th>
+                  <th>날짜</th>
+                  <th>건강 앱</th>
+                  <th className="num">폰 센서</th>
+                  <th className="num">워치(건강 앱)</th>
+                  <th className="num">차이</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((r) => (
+                  <tr key={`${r.id}-${r.day}`} className="row-clickable" onClick={() => onOpen(r.id)}>
+                    <MemberCell u={r} />
+                    <td>{fmtDay(r.day)}</td>
+                    <td className="health-source">{WATCH_STEPS_SOURCE_LABELS[r.watch_source] || r.watch_source}</td>
+                    <td className="num">
+                      {r.phone_steps == null ? <span className="health-missing">—</span> : r.phone_steps.toLocaleString()}
+                    </td>
+                    <td className="num hm-watch">{r.watch_steps.toLocaleString()}</td>
+                    <td className="num">
+                      {r.phone_steps == null ? (
+                        <span className="health-missing">—</span>
+                      ) : (
+                        `${r.phone_steps - r.watch_steps > 0 ? "+" : ""}${(r.phone_steps - r.watch_steps).toLocaleString()}`
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <p className="muted health-note">
+            '폰 센서'는 회원에게 보이는 걸음수, '워치(건강 앱)'는 헬스 커넥트·건강 앱이 휴대폰과 워치 걸음을 중복 없이
+            합친 하루 값이에요(참고 기록 — 회원 화면·리포트에는 쓰지 않아요). 차이 = 폰 − 워치. 워치를 차고 휴대폰을 두고
+            다닌 날은 워치 쪽이 크게 나와요.
+          </p>
+        </>
+      )}
     </>
   );
 }
