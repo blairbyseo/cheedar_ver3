@@ -15,6 +15,7 @@
 import { Capacitor, registerPlugin } from "@capacitor/core";
 import { LocalNotifications } from "@capacitor/local-notifications";
 import { ensureNotificationPermission } from "../notifications/mealReminders";
+import { API_BASE } from "../api/base";
 
 const SleepSound = registerPlugin("SleepSound");
 
@@ -168,7 +169,9 @@ export async function ensureAutoSleep() {
         }
       }
     }
-    return await SleepSound.ensureAuto();
+    // 서버 주소도 알려 준다 — 측정이 끝나면 앱을 열지 않아도 안드로이드 서비스가 직접 결과를 보낸다
+    // (SleepUploader.java). 아이폰은 이 값을 쓰지 않는다.
+    return await SleepSound.ensureAuto({ apiBase: API_BASE });
   } catch (err) {
     console.error("[SleepSound] 자동 기록 다시 켜기 실패:", err);
     return null;
@@ -197,14 +200,20 @@ async function doUpload() {
     if (nights.length === 0) return null;
 
     // 같은 날이 두 번 있으면(낮잠 측정 등) 더 오래 잔 쪽만 — 서버는 날짜당 한 줄
+    // sent = 서비스가 이미 서버로 보낸 밤(앱 versionCode 21+). 다시 보내지 않고 카드 표시·정리만 한다
     const byDay = new Map();
     for (const n of nights) {
+      if (n.sent) continue;
       const prev = byDay.get(n.day);
       if (!prev || n.asleep_minutes > prev.asleep_minutes) byDay.set(n.day, n);
     }
     const latest = nights[nights.length - 1];
     if (latest) saveLastSleepResult(latest);
 
+    if (byDay.size === 0) {
+      await SleepSound.markUploaded({ sessionIds: nights.map((n) => n.sessionId) });
+      return null;
+    }
     const res = await fetch("/api/health/sleep", {
       method: "POST",
       credentials: "include",

@@ -3,6 +3,7 @@ package com.cheddar.care.sleep;
 import android.Manifest;
 import android.content.Intent;
 import android.os.Build;
+import android.util.Log;
 import androidx.core.content.ContextCompat;
 import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
@@ -117,6 +118,9 @@ public class SleepSoundPlugin extends Plugin {
      */
     @PluginMethod
     public void ensureAuto(PluginCall call) {
+        // 서비스가 앱을 열지 않아도 결과를 보낼 수 있게 서버 주소를 기억해 둔다(SleepUploader)
+        store().setApiBase(call.getString("apiBase"));
+        logUploadReadiness();
         boolean rearmed = false;
         if (store().isAutoEnabled() && micGranted() && !SleepRecordService.isRunning()) {
             store().recoverIfStale();
@@ -127,6 +131,19 @@ public class SleepSoundPlugin extends Plugin {
         JSObject ret = new JSObject();
         ret.put("rearmed", rearmed);
         call.resolve(ret);
+    }
+
+    /** 진단용 — 서비스가 혼자 결과를 보낼 준비가 됐는지(서버 주소·로그인 쿠키 유무만, 값은 안 남긴다). */
+    private void logUploadReadiness() {
+        String base = store().apiBase();
+        boolean cookie = false;
+        try {
+            String c = base == null ? null : android.webkit.CookieManager.getInstance().getCookie(base);
+            cookie = c != null && !c.isEmpty();
+        } catch (Exception ignored) {
+            // WebView 를 못 쓰는 드문 경우 — 그냥 없음으로 본다
+        }
+        Log.i("SleepUploader", "자동 전송 준비: 서버 주소=" + (base != null) + ", 로그인 쿠키=" + cookie);
     }
 
     // ───────── 보낼 결과 ─────────

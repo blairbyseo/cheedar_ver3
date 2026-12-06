@@ -41,6 +41,9 @@ public final class SleepSessionStore {
     private static final String K_EPOCHS = "epoch_count";
     private static final String K_PENDING = "pending";
     private static final int MAX_PENDING = 14;
+    private static final String K_API_BASE = "api_base";
+    /** '보낼 결과' 한 줄에 붙는 표시 — 서비스가 이미 서버로 보냈다(SleepUploader). 화면이 확인하면 지운다. */
+    static final String F_SENT = "sent";
 
     /** 측정이 끝났을 때(정상·끊김 모두) 알림. result 는 5분 연속 잠이 없으면 null. */
     public interface FinishListener {
@@ -159,6 +162,8 @@ public final class SleepSessionStore {
         }
         FinishListener l = listener;
         if (l != null) l.onFinished(result, normal);
+        // 앱을 열지 않아도 서버로 보낸다. 실패하면 남겨 두고 다음 기회(잠금 해제·앱 열기)에 보낸다
+        if (result != null) SleepUploader.uploadAsync(context, true);
         return result;
     }
 
@@ -213,7 +218,33 @@ public final class SleepSessionStore {
             JSONObject o = all.optJSONObject(i);
             if (o != null && !sessionIds.contains(o.optString("sessionId"))) kept.put(o);
         }
-        prefs.edit().putString(K_PENDING, kept.toString()).apply();
+        prefs.edit().putString(K_PENDING, kept.toString()).commit();
+    }
+
+    /** 서비스가 서버로 보낸 결과에 '보냄' 표시. 목록에는 남겨 둔다 — 화면이 홈 카드에 쓰고 나서 지운다. */
+    synchronized void markSent(Set<String> sessionIds) {
+        JSONArray all = pendingNights();
+        for (int i = 0; i < all.length(); i++) {
+            JSONObject o = all.optJSONObject(i);
+            if (o == null || !sessionIds.contains(o.optString("sessionId"))) continue;
+            try {
+                o.put(F_SENT, true);
+            } catch (JSONException ignored) {
+                // boolean 이라 나지 않는다
+            }
+        }
+        prefs.edit().putString(K_PENDING, all.toString()).commit();
+    }
+
+    /** 서버 주소(예: https://api.cheddar-care.com). 화면이 앱을 열 때 알려 준다. 모르면 null. */
+    public synchronized String apiBase() {
+        return prefs.getString(K_API_BASE, null);
+    }
+
+    public synchronized void setApiBase(String base) {
+        if (base == null || !(base.startsWith("https://") || base.startsWith("http://"))) return;
+        while (base.endsWith("/")) base = base.substring(0, base.length() - 1);
+        if (!base.equals(prefs.getString(K_API_BASE, null))) prefs.edit().putString(K_API_BASE, base).apply();
     }
 
     public static JSONObject toJson(NightSummary.Result r) {

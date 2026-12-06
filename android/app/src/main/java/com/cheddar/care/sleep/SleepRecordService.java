@@ -243,6 +243,8 @@ public class SleepRecordService extends Service {
     }
 
     private void onUnlock() {
+        // 밤사이 못 보낸 결과(인터넷 없음 등)가 있으면 폰을 쓰기 시작할 때 다시 보낸다(10분에 한 번)
+        SleepUploader.uploadAsync(this, false);
         if (!store().isActive()) return;
         if (sessionStartMs == 0) sessionStartMs = store().startedAt();
         if (SleepAuto.shouldEndOnUnlock(sessionStartMs, System.currentTimeMillis(), zone())) {
