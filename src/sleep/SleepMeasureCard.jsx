@@ -33,6 +33,10 @@ function formatMinutes(min) {
   return m === 0 ? `${h}시간` : `${h}시간 ${m}분`;
 }
 
+// 결과 없이 끝난 측정 안내 — 결과는 2시간 넘게 잠든 기록이 있어야 만든다(NightSummary minSleepMinutes)
+const EMPTY_NOTICE = "지난 측정에서는 2시간 넘게 잠든 기록을 찾지 못해 결과가 없어요";
+const EMPTY_NOTICE_MS = 18 * 60 * 60 * 1000;
+
 /** 오늘 오후 1시 전에 끝난 결과면 "어젯밤", 아니면 날짜(예: "11월 8일"). */
 function nightLabel(result) {
   const end = new Date(result.wake_end);
@@ -51,7 +55,9 @@ export default function SleepMeasureCard() {
       getSleepStatus()
         .then((s) => {
           if (!alive) return;
-          setStatus(s);
+          // 결과 없이 끝난 측정이 최근(18시간 안)인지 — 상태를 읽을 때 한 번 판정한다
+          const emptyAt = Number(s?.lastEmptyAt) || 0;
+          setStatus(s && { ...s, emptyRecent: emptyAt > 0 && Date.now() - emptyAt < EMPTY_NOTICE_MS });
           setLast(loadLastSleepResult());
         })
         .catch((err) => console.error("[SleepCard] 상태 확인 실패:", err));
@@ -77,7 +83,12 @@ export default function SleepMeasureCard() {
   const canStart = manual && !!status?.canStartTonight;
   // 아이폰: 수면 기록을 켠 사용자에게는 카드를 항상 보여 준다(2026-12-06) — 낮에는 흐린 버튼으로
   const alwaysShow = manual && !!status?.autoEnabled;
-  if (!alwaysShow && !running && !last) return null;
+  // 최근 측정이 결과 없이 끝났으면(잰 시간이 짧거나 잠든 구간을 못 찾음) 이유를 한 줄로 알린다 — 두 플랫폼 공통.
+  // 그 뒤에 나온 결과가 있거나, 18시간이 지났거나, 새로 재는 중이면 보이지 않는다.
+  const emptyAt = Number(status?.lastEmptyAt) || 0;
+  const lastEndAt = last ? new Date(last.wake_end).getTime() || 0 : 0;
+  const showEmpty = !!status?.emptyRecent && emptyAt > lastEndAt && !running && !armed;
+  if (!alwaysShow && !running && !last && !showEmpty) return null;
 
   async function handleStart() {
     if (busy) return;
@@ -126,6 +137,7 @@ export default function SleepMeasureCard() {
           </span>
         </div>
       )}
+      {showEmpty && <p className="sleep-card-desc">{EMPTY_NOTICE}</p>}
       {manualLine && <p className="sleep-card-desc">{manualLine}</p>}
       {alwaysShow &&
         (armed ? (

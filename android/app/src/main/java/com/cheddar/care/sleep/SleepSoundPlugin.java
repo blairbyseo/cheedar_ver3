@@ -78,6 +78,7 @@ public class SleepSoundPlugin extends Plugin {
         ret.put("startedAt", store().startedAt());
         ret.put("autoEnabled", store().isAutoEnabled());
         ret.put("autoArmed", SleepRecordService.isRunning());
+        ret.put("lastEmptyAt", store().lastEmptyAt()); // 결과 없이 끝난 마지막 측정(홈 카드 안내용)
         call.resolve(ret);
     }
 

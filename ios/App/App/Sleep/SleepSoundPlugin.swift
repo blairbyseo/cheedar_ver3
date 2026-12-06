@@ -56,6 +56,7 @@ public class SleepSoundPlugin: CAPPlugin, CAPBridgedPlugin {
                 "canStartTonight": canStart,
                 "inNight": SleepAuto.inNight(now),
                 "nightStartsAt": SleepAuto.nextNightStartMs(now),
+                "lastEmptyAt": self.store.lastEmptyAt,
             ])
         }
     }

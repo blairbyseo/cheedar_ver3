@@ -18,6 +18,7 @@ final class SleepSessionStore {
     private static let kPending = "cheddar.sleep.pending"
     private static let kAuto = "cheddar.sleep.auto_enabled"
     private static let kLastFinished = "cheddar.sleep.last_finished_at"
+    private static let kLastEmpty = "cheddar.sleep.last_empty_at"
     private static let maxPending = 14
 
     private let prefs = UserDefaults.standard
@@ -101,7 +102,13 @@ final class SleepSessionStore {
             for line in lines { if let (k, v) = SensorEpoch.Reading.fromLine(line) { readings[k] = v } }
 
             let r = NightSummary.compute(sessionId: id, epochs: epochs, events: events, interrupted: !normal)
-            if let r = r { addPending(r, series: SensorEpoch.series(epochs, readings)) }
+            if let r = r {
+                addPending(r, series: SensorEpoch.series(epochs, readings))
+                prefs.removeObject(forKey: Self.kLastEmpty)
+            } else {
+                // 잰 시간이 짧거나 잠든 구간을 못 찾아 결과가 없다 — 홈 카드가 이유를 한 줄로 알린다
+                prefs.set(Double(SleepAuto.ms(Date())), forKey: Self.kLastEmpty)
+            }
             try? FileManager.default.removeItem(at: file)
             prefs.removeObject(forKey: Self.kSession)
             prefs.removeObject(forKey: Self.kStarted)
@@ -117,6 +124,9 @@ final class SleepSessionStore {
 
     /// 마지막으로 측정이 정상으로 끝난 시각. 같은 밤에 다시 시작하지 않는 데 쓴다.
     var lastFinishedAt: Int64 { locked { Int64(prefs.double(forKey: Self.kLastFinished)) } }
+
+    /// 마지막으로 결과 없이 끝난 측정의 시각(없으면 0). 결과가 나오면 지운다.
+    var lastEmptyAt: Int64 { locked { Int64(prefs.double(forKey: Self.kLastEmpty)) } }
 
     var isAutoEnabled: Bool {
         get { locked { prefs.bool(forKey: Self.kAuto) } }

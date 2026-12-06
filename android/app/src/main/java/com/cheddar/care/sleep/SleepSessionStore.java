@@ -153,6 +153,9 @@ public final class SleepSessionStore {
             if (result != null) addPending(result, SensorEpoch.seriesJson(epochs, readSensors(log)));
             if (log.exists() && !log.delete()) Log.w(TAG, "기록 파일 삭제 실패: " + log);
             SharedPreferences.Editor ed = prefs.edit().remove(K_SESSION).remove(K_STARTED).remove(K_EPOCHS);
+            // 잰 시간이 짧거나 잠든 구간을 못 찾아 결과가 없으면 시각을 남긴다 — 홈 카드가 이유를 한 줄로 알린다
+            if (result != null) ed.remove(K_LAST_EMPTY);
+            else ed.putLong(K_LAST_EMPTY, System.currentTimeMillis());
             // 끊김(마이크 문제·앱 종료)으로 끝난 건 '그 밤 끝'이 아니다 — 같은 밤에 다시 잴 수 있게 둔다
             if (normal) ed.putLong(K_LAST_FINISHED, System.currentTimeMillis());
             ed.commit();
@@ -167,6 +170,12 @@ public final class SleepSessionStore {
     private static final String K_AUTO = "auto_enabled";
     private static final String K_AUTO_START = "auto_start_minute";
     private static final String K_LAST_FINISHED = "last_finished_at";
+    private static final String K_LAST_EMPTY = "last_empty_at";
+
+    /** 마지막으로 결과 없이 끝난 측정의 시각(없으면 0). 결과가 나오면 지운다. */
+    public synchronized long lastEmptyAt() {
+        return prefs.getLong(K_LAST_EMPTY, 0L);
+    }
 
     /** 마지막으로 측정이 정상으로 끝난 시각(아침 자동 종료·'오늘 측정 끝내기'). 같은 밤에 다시 자동 시작하지 않는 데 쓴다. */
     public synchronized long lastFinishedAt() {
