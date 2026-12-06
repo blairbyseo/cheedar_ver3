@@ -102,6 +102,19 @@ NOT_OWN_PHOTO_MESSAGE = (
 )
 
 
+def _capture_fields(contents: bytes) -> tuple[bool, bool]:
+    """(촬영 시각이 적혀 있는지, 카메라 제조사·기종이 적혀 있는지). 읽을 수 없는 파일은 둘 다 False."""
+    try:
+        with Image.open(io.BytesIO(contents)) as img:
+            exif = img.getexif()
+            sub = exif.get_ifd(_EXIF_IFD)
+            captured = sub.get(_TAG_DATETIME_ORIGINAL) or sub.get(_TAG_DATETIME_DIGITIZED)
+            camera = exif.get(_TAG_MAKE) or exif.get(_TAG_MODEL)
+            return bool(str(captured or "").strip()), bool(str(camera or "").strip())
+    except Exception:  # Pillow 는 손상 파일에 여러 종류의 예외를 던진다
+        return False, False
+
+
 def has_camera_capture_info(contents: bytes) -> bool:
     """카메라로 찍은 사진인지 — 촬영 시각과 카메라 제조사·기종이 적혀 있으면 True.
 
@@ -109,22 +122,34 @@ def has_camera_capture_info(contents: bytes) -> bool:
     앱(src/utils/photoTime.js photoRejectReason)과 같은 기준이다.
     읽을 수 없는 파일은 False.
     """
-    try:
-        with Image.open(io.BytesIO(contents)) as img:
-            exif = img.getexif()
-            sub = exif.get_ifd(_EXIF_IFD)
-            captured = sub.get(_TAG_DATETIME_ORIGINAL) or sub.get(_TAG_DATETIME_DIGITIZED)
-            camera = exif.get(_TAG_MAKE) or exif.get(_TAG_MODEL)
-            return bool(str(captured or "").strip() and str(camera or "").strip())
-    except Exception:  # Pillow 는 손상 파일에 여러 종류의 예외를 던진다
-        return False
+    captured, camera = _capture_fields(contents)
+    return captured and camera
+
+
+# 사진 판정 결과(meal_analysis_logs.photo_check 에 그대로 남는다)
+PHOTO_CHECK_OWN = "own"                        # 직접 찍은 사진으로 보임
+PHOTO_CHECK_SCREENSHOT = "screenshot"          # 파일 이름이 스크린샷
+PHOTO_CHECK_NO_CAMERA_INFO = "no-camera-info"  # 촬영 시각 또는 카메라 정보가 없음
+
+
+def screen_photo(contents: bytes, filename: str | None) -> dict:
+    """사진이 직접 찍은 것인지 판정한 기록. 막을지 말지는 여기서 정하지 않는다.
+
+    반환: {"check": 위 세 값 중 하나, "has_capture_time": bool, "has_camera_maker": bool}
+    """
+    captured, camera = _capture_fields(contents)
+    if _SCREENSHOT_NAME.search(filename or ""):
+        check = PHOTO_CHECK_SCREENSHOT
+    elif captured and camera:
+        check = PHOTO_CHECK_OWN
+    else:
+        check = PHOTO_CHECK_NO_CAMERA_INFO
+    return {"check": check, "has_capture_time": captured, "has_camera_maker": camera}
 
 
 def is_own_photo(contents: bytes, filename: str | None) -> bool:
     """직접 찍은 사진으로 볼 수 있는지 (파일 이름이 스크린샷이 아니고 촬영 정보가 있음)."""
-    if _SCREENSHOT_NAME.search(filename or ""):
-        return False
-    return has_camera_capture_info(contents)
+    return screen_photo(contents, filename)["check"] == PHOTO_CHECK_OWN
 
 
 def _s3_client():
@@ -138,15 +163,17 @@ def _s3_client():
     )
 
 
-def save_meal_image(file: UploadFile, source: str = "") -> tuple[Path, str]:
-    """업로드된 식단 사진을 S3 에 저장하고 (로컬 임시 경로, 공개 URL) 반환.
+def save_meal_image(file: UploadFile, source: str = "") -> tuple[Path, str, dict]:
+    """업로드된 식단 사진을 S3 에 저장하고 (로컬 임시 경로, 공개 URL, 사진 판정 기록) 반환.
 
     OpenAI 분석을 base64 로 처리해야 해서 로컬에도 잠시 떨어뜨림.
 
-    source: 앱이 알려 주는 사진 출처.
-    - "gallery": 직접 찍은 사진인지 확인하고, 아니면 422 (2026-11-30 사용자 결정).
-    - "camera": 앱에서 방금 찍은 사진 — 확인하지 않는다(촬영 정보가 없는 기기가 있을 수 있다).
-    - 그 외(출처를 안 보내는 예전 앱): settings.meal_photo_check_unknown_source 가 켜져 있을 때만 확인.
+    사진 판정(screen_photo)은 출처와 상관없이 모든 사진에 대해 하고 결과를 돌려준다.
+    막는 것은 settings.meal_photo_block_not_own 이 켜져 있을 때만이다
+    (2026-12-04 사용자 결정: 임시로 막지 않고 기록만). 켜져 있을 때 source 별 동작:
+    - "gallery": 직접 찍은 사진이 아니면 422 (2026-11-30 사용자 결정).
+    - "camera": 앱에서 방금 찍은 사진 — 막지 않는다(촬영 정보가 없는 기기가 있을 수 있다).
+    - 그 외(출처를 안 보내는 예전 앱): settings.meal_photo_check_unknown_source 가 켜져 있을 때만 막는다.
     """
     if file.content_type not in ALLOWED_CONTENT_TYPES:
         raise HTTPException(
@@ -163,10 +190,15 @@ def save_meal_image(file: UploadFile, source: str = "") -> tuple[Path, str]:
         )
 
     # 촬영 정보는 아래에서 지워지므로 그 전에 확인한다.
+    screening = screen_photo(contents, file.filename)
     must_check = source == "gallery" or (
         source != "camera" and settings.meal_photo_check_unknown_source
     )
-    if must_check and not is_own_photo(contents, file.filename):
+    if (
+        settings.meal_photo_block_not_own
+        and must_check
+        and screening["check"] != PHOTO_CHECK_OWN
+    ):
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, NOT_OWN_PHOTO_MESSAGE)
 
     # 위치 등 메타데이터를 지운 사본만 S3·로컬·OpenAI 로 보낸다.
@@ -201,7 +233,7 @@ def save_meal_image(file: UploadFile, source: str = "") -> tuple[Path, str]:
     public_url = (
         f"https://{settings.s3_bucket}.s3.{settings.aws_region}.amazonaws.com/{s3_key}"
     )
-    return abs_path, public_url
+    return abs_path, public_url, screening
 
 
 def save_profile_image(file: UploadFile) -> str:

@@ -135,6 +135,14 @@ export function cameraButtonOpensCamera() {
   return typeof navigator !== "undefined" && /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
 }
 
+/* 사진을 고르는 순간 '직접 찍은 사진이 아니다'라며 막을지.
+ * 2026-12-04 사용자 결정: 임시로 막지 않는다 — 서버가 판정 결과만 기록한다(meal_analysis_logs).
+ * 2026-12-06: 막지 않는 동안에도 경고 문구(PHOTO_WARN_MESSAGE)는 보여 준다.
+ * 다시 막을 때는 서버 설정(MEAL_PHOTO_BLOCK_NOT_OWN)만 켜도 분석 단계에서 막히고 안내가 뜬다.
+ * 고르는 순간부터 막고 싶으면 이 값도 true 로.
+ */
+export const BLOCK_NOT_OWN_PHOTO_ON_PICK = false;
+
 const SCREENSHOT_NAME = /screen[\s_-]?shot|screen[\s_-]?capture|스크린샷|화면\s?캡처/i;
 
 /* 직접 찍은 사진이 아니면 올리지 못하게 한다(2026-11-30 사용자 결정). 올려도 되면 null,
@@ -166,6 +174,12 @@ export const PHOTO_REJECT_MESSAGE = {
   screenshot: "스크린샷은 올릴 수 없어요. 직접 찍은 식단 사진을 올려주세요.",
   "no-camera-info":
     "직접 찍은 사진만 올릴 수 있어요. 스크린샷이나 받은 사진은 올릴 수 없어요. '카메라로 촬영'으로 찍어 주세요.",
+};
+
+/* 막지 않을 때 보여 주는 경고 — 사진은 그대로 올라간다. */
+export const PHOTO_WARN_MESSAGE = {
+  screenshot: "스크린샷으로 보여요.",
+  "no-camera-info": "다운받은 사진으로 보여요.",
 };
 
 const pad = (n) => String(n).padStart(2, "0");

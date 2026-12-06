@@ -273,3 +273,106 @@ def test_unreadable_file_is_rejected():
     from app.services.uploads import is_own_photo
 
     assert not is_own_photo(b"this is not an image", "photo.jpg")
+
+
+# ── 막지 않고 판정만 기록 (2026-12-04 임시) ─────────────────────────────────
+
+
+def test_screen_photo_records_each_signal():
+    from app.services.uploads import screen_photo
+
+    assert screen_photo(_jpeg_with_exif(), "20261130_121500.jpg") == {
+        "check": "own", "has_capture_time": True, "has_camera_maker": True,
+    }
+    # 갤럭시 스크린샷: 촬영 시각은 있고 제조사만 없다
+    assert screen_photo(_jpeg_with(make=None, captured="2026:11:30 12:15:00"), "a.jpg") == {
+        "check": "no-camera-info", "has_capture_time": True, "has_camera_maker": False,
+    }
+    assert screen_photo(_plain_jpeg(), "download.jpg") == {
+        "check": "no-camera-info", "has_capture_time": False, "has_camera_maker": False,
+    }
+    # 파일 이름이 스크린샷이면 촬영 정보가 있어도 screenshot — 신호는 그대로 남긴다
+    assert screen_photo(_jpeg_with_exif(), "Screenshot_1.jpg") == {
+        "check": "screenshot", "has_capture_time": True, "has_camera_maker": True,
+    }
+
+
+@pytest.fixture
+def analyze_api(api, monkeypatch, tmp_path):
+    """/api/meals/analyze 를 S3·OpenAI 없이 부른다."""
+    from app.core.deps import get_ai_consented_user
+    from app.main import app
+    from app.routers import meals as meals_router
+    from app.services import uploads
+
+    client, user = api
+
+    class _FakeS3:
+        def put_object(self, **kwargs):
+            return {}
+
+    monkeypatch.setattr(uploads, "_s3_client", lambda: _FakeS3())
+    monkeypatch.setattr(uploads.settings, "upload_dir", str(tmp_path))
+    monkeypatch.setattr(
+        meals_router,
+        "analyze_meal_image",
+        lambda *a, **k: {"items": [{"name": "김밥", "calories": 300}], "_model_used": "test"},
+    )
+    app.dependency_overrides[get_ai_consented_user] = lambda: user
+    return client
+
+
+def _last_log(client):
+    from app.core.database import get_db
+    from app.main import app
+    from app.models.meal_analysis_log import MealAnalysisLog
+
+    session = app.dependency_overrides[get_db]()
+    return session.query(MealAnalysisLog).order_by(MealAnalysisLog.id.desc()).first()
+
+
+def _analyze(client, contents, name, source=None, mime="image/jpeg"):
+    data = {"meal_time": "점심"}
+    if source is not None:
+        data["source"] = source
+    return client.post("/api/meals/analyze", files={"file": (name, contents, mime)}, data=data)
+
+
+def test_not_own_gallery_photo_is_analyzed_and_recorded(analyze_api):
+    res = _analyze(analyze_api, _plain_jpeg(), "download.jpg", source="gallery")
+    assert res.status_code == 200, res.text
+    assert res.json()["items"][0]["name"] == "김밥"
+    log = _last_log(analyze_api)
+    assert (log.photo_source, log.photo_check) == ("gallery", "no-camera-info")
+    assert (log.photo_has_capture_time, log.photo_has_camera_maker) == (False, False)
+    assert log.image_path == res.json()["image_path"]
+
+
+def test_own_photo_and_old_app_without_source_recorded(analyze_api):
+    assert _analyze(analyze_api, _jpeg_with_exif(), "IMG_1.jpg", source="camera").status_code == 200
+    log = _last_log(analyze_api)
+    assert (log.photo_source, log.photo_check) == ("camera", "own")
+    assert (log.photo_has_capture_time, log.photo_has_camera_maker) == (True, True)
+
+    assert _analyze(analyze_api, _jpeg_with_exif(), "Screenshot_2.jpg").status_code == 200
+    log = _last_log(analyze_api)
+    assert (log.photo_source, log.photo_check) == (None, "screenshot")
+
+
+def test_description_only_analysis_has_no_photo_record(analyze_api):
+    res = analyze_api.post("/api/meals/analyze", data={"description": "김밥 한 줄"})
+    assert res.status_code == 200, res.text
+    log = _last_log(analyze_api)
+    assert (log.photo_source, log.photo_check, log.photo_has_capture_time) == (None, None, None)
+
+
+def test_blocking_can_be_turned_back_on(analyze_api, monkeypatch):
+    from app.services import uploads
+
+    monkeypatch.setattr(uploads.settings, "meal_photo_block_not_own", True)
+    res = _analyze(analyze_api, _plain_jpeg(), "download.jpg", source="gallery")
+    assert res.status_code == 422
+    assert "직접 찍은 사진만" in res.json()["detail"]
+    # 앱에서 방금 찍은 사진과 직접 찍은 갤러리 사진은 그대로 통과
+    assert _analyze(analyze_api, _plain_jpeg(), "a.jpg", source="camera").status_code == 200
+    assert _analyze(analyze_api, _jpeg_with_exif(), "IMG_1.jpg", source="gallery").status_code == 200

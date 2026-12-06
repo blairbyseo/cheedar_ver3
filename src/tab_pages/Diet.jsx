@@ -5,7 +5,9 @@ import Exercise from "./Exercise";
 import RecordDateNav from "./RecordDateNav";
 import { dayWord, isLateRecord, isViewOnlyDate, todayStr } from "../utils/recordDate";
 import {
+  BLOCK_NOT_OWN_PHOTO_ON_PICK,
   PHOTO_REJECT_MESSAGE,
+  PHOTO_WARN_MESSAGE,
   cameraButtonOpensCamera,
   formatClock,
   photoRejectReason,
@@ -324,11 +326,13 @@ function Diet() {
     const trustedCamera = fromCamera && cameraButtonOpensCamera();
     const reader = new FileReader();
     reader.onload = () => {
-      // 직접 찍은 사진만 받는다 — 스크린샷·받은 사진이면 지금 화면을 그대로 두고 안내만 한다.
-      const rejected = photoRejectReason(file.name, reader.result, { trustedCamera });
+      // 직접 찍은 사진인지 — 지금은 막지 않고(BLOCK_NOT_OWN_PHOTO_ON_PICK) 경고 문구만 보여 준다
+      // (2026-12-06 사용자 결정). 서버는 판정 결과를 기록한다.
+      // 막는 설정일 때는 스크린샷·받은 사진이면 지금 화면을 그대로 두고 안내만 한다.
+      const notOwn = photoRejectReason(file.name, reader.result, { trustedCamera });
       input.value = ""; // 같은 파일을 다시 골라도 반응하도록
-      if (rejected) {
-        setPhotoError(PHOTO_REJECT_MESSAGE[rejected]);
+      if (notOwn && BLOCK_NOT_OWN_PHOTO_ON_PICK) {
+        setPhotoError(PHOTO_REJECT_MESSAGE[notOwn]);
         return;
       }
       setImageFile(file);
@@ -336,7 +340,7 @@ function Diet() {
       setItems([]);
       setAnalysis(null);
       setAnalyzeError("");
-      setPhotoError("");
+      setPhotoError(notOwn ? PHOTO_WARN_MESSAGE[notOwn] : ""); // 경고만 — 사진은 그대로 올라간다
       setUploadedImagePreview(reader.result);
       // 미리보기와 같은 데이터에서 촬영 시각을 꺼내고, 지금 고른 날짜·끼니와 어긋나면
       // 옮길지 묻는다. 자동으로 옮기지는 않는다 — 날짜에 따라 적립 포인트가 달라지기 때문.
@@ -371,7 +375,7 @@ function Diet() {
       const formData = new FormData();
       formData.append("file", imageFile);
       formData.append("meal_time", selectedMealLabel || "");
-      formData.append("source", photoSource); // 서버도 갤러리 사진의 촬영 정보를 다시 확인한다
+      formData.append("source", photoSource); // 서버가 사진 출처와 함께 판정 결과를 기록한다
       if (mealDescription.trim()) formData.append("description", mealDescription.trim());
 
       const res = await fetch("/api/meals/analyze", {

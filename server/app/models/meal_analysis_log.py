@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import DateTime, ForeignKey, Integer, String, func
+from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base
@@ -30,6 +30,16 @@ class MealAnalysisLog(Base):
     save_ms: Mapped[int] = mapped_column(Integer, default=0)
     ai_ms: Mapped[int] = mapped_column(Integer)
     total_ms: Mapped[int] = mapped_column(Integer)
+    # 사진 판정 기록(직접 찍은 사진인지). 사진 없이 설명만으로 분석했거나 이 기록이
+    # 생기기 전(2026-12-04 이전) 행은 모두 None.
+    #   photo_source           : 앱이 알려 준 출처 "camera" | "gallery". 예전 앱은 안 보내서 None.
+    #   photo_check            : "own" | "screenshot" | "no-camera-info" (services/uploads.screen_photo)
+    #   photo_has_capture_time : 사진에 촬영 시각이 적혀 있었는지
+    #   photo_has_camera_maker : 사진에 카메라 제조사·기종이 적혀 있었는지
+    photo_source: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    photo_check: Mapped[str | None] = mapped_column(String(24), nullable=True)
+    photo_has_capture_time: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    photo_has_camera_maker: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), index=True
     )
