@@ -178,8 +178,8 @@ export const PHOTO_REJECT_MESSAGE = {
 
 /* 막지 않을 때 보여 주는 경고 — 사진은 그대로 올라간다. */
 export const PHOTO_WARN_MESSAGE = {
-  screenshot: "스크린샷으로 보여요.",
-  "no-camera-info": "다운받은 사진으로 보여요.",
+  screenshot: "직접 찍은 사진을 올려주세요.",
+  "no-camera-info": "직접 찍은 사진을 올려주세요.",
 };
 
 const pad = (n) => String(n).padStart(2, "0");
