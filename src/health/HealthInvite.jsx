@@ -188,7 +188,7 @@ export default function HealthInvite() {
       if (ask.steps) {
         const { status } = await connectHealth();
         if (status === "connected" || status === "no-data") done.push("걸음수");
-        else missed.push("걸음수(신체 활동 권한)");
+        else missed.push(isSleepManualStart() ? "걸음수(건강 앱 권한)" : "걸음수(신체 활동 권한)");
       }
       if (ask.sleep) {
         const { status } = await setAutoSleep(true);
@@ -226,7 +226,9 @@ export default function HealthInvite() {
 
   const title =
     ask.steps && ask.sleep
-      ? "걸음수와 수면을 자동으로 기록할까요?"
+      ? isSleepManualStart()
+        ? "걸음수와 밤 수면을 기록할까요?"
+        : "걸음수와 수면을 자동으로 기록할까요?"
       : ask.sleep
         ? isSleepManualStart()
           ? "밤에 수면을 기록할까요?"

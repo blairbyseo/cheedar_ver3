@@ -326,12 +326,18 @@ function Settings({ onReplayTutorial }) {
     try {
       const { status, stepsGranted, gotSleep } = await connectHealth();
       if (status === "unavailable") {
-        setHealthMessage("이 기기에서는 걸음수를 셀 수 없어요. Google Play 서비스를 업데이트한 뒤 다시 시도해 주세요.");
+        setHealthMessage(
+          isSleepManualStart()
+            ? "이 기기에서는 건강 앱을 쓸 수 없어요."
+            : "이 기기에서는 걸음수를 셀 수 없어요. Google Play 서비스를 업데이트한 뒤 다시 시도해 주세요.",
+        );
         return;
       }
       if (status === "denied") {
         setHealthMessage(
-          "'신체 활동' 권한이 허용되지 않았어요. 휴대폰 설정 → 애플리케이션 → Cheddar → 권한에서 '신체 활동'을 허용한 뒤 다시 켜 주세요.",
+          isSleepManualStart()
+            ? "걸음수 읽기가 허용되지 않았어요. 아이폰 건강 앱 → 공유 → 앱 → Cheddar 에서 걸음을 켠 뒤 다시 켜 주세요."
+            : "'신체 활동' 권한이 허용되지 않았어요. 휴대폰 설정 → 애플리케이션 → Cheddar → 권한에서 '신체 활동'을 허용한 뒤 다시 켜 주세요.",
         );
         return;
       }
@@ -768,10 +774,10 @@ function Settings({ onReplayTutorial }) {
         </div>
       </section>
 
-      {/* ───────── 건강 데이터 연동 카드 — 안드로이드 앱에서만 표시(iOS 는 isHealthSupported 참고) ─────────
+      {/* ───────── 건강 데이터 연동 카드 — 안드로이드 앱. 아이폰은 아래 따로 그린다(수면 시작 방식·문구가 달라서) ─────────
           걸음수는 폰 센서(안드로이드)/HealthKit(iOS), 수면은 홈 카드 소리 측정 — 참고 문구로만(포인트 X).
           웹에서는 읽을 방법이 없으므로 카드 자체를 그리지 않는다. */}
-      {isHealthSupported() && (
+      {isHealthSupported() && !isSleepManualStart() && (
         <section className="settings-card">
           <h3 className="settings-card-title">건강 데이터</h3>
           <div className="notification-row">
@@ -863,10 +869,32 @@ function Settings({ onReplayTutorial }) {
         </section>
       )}
 
-      {/* ───────── (아이폰) 수면 기록 카드 — 아이폰은 걸음수 연동이 없어 위 건강 데이터 카드가 안 보인다 ───────── */}
-      {isSleepSoundAvailable() && !isHealthSupported() && (
+      {/* ───────── (아이폰) 건강 데이터 카드 — 걸음수(HealthKit, 아이폰이 센 걸음) · 수면(마이크, 밤마다 시작) · 애플워치(비교용) ───────── */}
+      {isSleepManualStart() && (
         <section className="settings-card">
-          <h3 className="settings-card-title">수면 기록</h3>
+          <h3 className="settings-card-title">건강 데이터</h3>
+          <div className="notification-row">
+            <div className="notification-row-info">
+              <p className="notification-row-title">걸음수 연동</p>
+              <p className="notification-row-desc">
+                아이폰이 센 걸음수를 건강 앱에서 읽어 체다가 대화·주간 리포트에서 참고해요. 포인트와는 관계없어요
+              </p>
+              {healthOn && healthStatus?.latest_day && (
+                <p className="notification-row-desc">
+                  걸음수 마지막 동기화: {healthStatus.latest_day}
+                  {healthStatus.latest_steps != null
+                    ? ` · ${Number(healthStatus.latest_steps).toLocaleString()}걸음`
+                    : ""}
+                </p>
+              )}
+              {healthMessage && (
+                <p className="notification-row-desc" style={{ color: "#7A756B", marginTop: 6 }}>
+                  {healthMessage}
+                </p>
+              )}
+            </div>
+            <ToggleSwitch isOn={healthOn} onClick={handleToggleHealth} disabled={healthBusy} label="걸음수 연동" />
+          </div>
           <div className="notification-row">
             <div className="notification-row-info">
               <p className="notification-row-title">수면 기록</p>

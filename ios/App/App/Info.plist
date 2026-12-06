@@ -2,12 +2,12 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-    <key>CAPACITOR_DEBUG</key>
+	<key>CAPACITOR_DEBUG</key>
 	<string>$(CAPACITOR_DEBUG)</string>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
 	<key>CFBundleDisplayName</key>
-        <string>Cheddar</string>
+	<string>Cheddar</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -16,8 +16,6 @@
 	<string>6.0</string>
 	<key>CFBundleLocalizations</key>
 	<array>
-		<!-- 앱이 한국어를 지원한다고 선언해야 시스템 프레임워크(WebKit 파일 선택 메뉴 등)가
-		     한국어로 표시된다. 없으면 "Photo Library / Take Photo" 처럼 영어로 나온다. -->
 		<string>ko</string>
 		<string>en</string>
 	</array>
@@ -27,9 +25,6 @@
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
 	<string>$(MARKETING_VERSION)</string>
-	<!-- 카카오 로그인 복귀용 앱 전용 스킴. 인앱 브라우저(SFSafariViewController)는
-	     Universal Link 를 앱으로 넘겨주지 않으므로, 콜백 페이지가 이 스킴으로
-	     갈아태워 앱을 깨운다. -->
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>
@@ -43,11 +38,6 @@
 	</array>
 	<key>CFBundleVersion</key>
 	<string>$(CURRENT_PROJECT_VERSION)</string>
-	<!-- 수출 규정 면제 선언. 이 앱이 쓰는 암호화는 HTTPS 통신뿐이고, 그 처리는
-	     WKWebView/URLSession 즉 iOS 내장 암호화가 한다. 자체 알고리즘을 구현하거나
-	     OS 암호화를 대체·병행하는 라이브러리를 번들하지 않으므로 면제 대상이다.
-	     이 키가 없으면 업로드할 때마다 App Store Connect 가 "앱 암호화 문서"
-	     설문을 다시 묻는다. -->
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
 	<key>LSRequiresIPhoneOS</key>
@@ -55,17 +45,13 @@
 	<key>NSCameraUsageDescription</key>
 	<string>식단 사진을 촬영해 기록하기 위해 카메라를 사용합니다.</string>
 	<key>NSHealthShareUsageDescription</key>
-	<string>애플워치로 잰 수면 기록(잠든·일어난 시각, 수면 단계)과 하루 걸음수를 읽어, 휴대폰 수면·걸음수 측정이 정확한지 확인하고 개선하는 데에만 씁니다. 앱 화면이나 대화에는 쓰지 않습니다.</string>
-	<!-- 앱은 건강 앱에 쓰지 않지만, 건강 플러그인(@capgo/capacitor-health)이 쓰기 API 를 포함하고 있어
-	     App Store 업로드 검사(ITMS-90683)가 이 문구를 요구한다. -->
+	<string>아이폰이 센 하루 걸음수를 읽어 체다와의 대화와 주간 리포트에 참고합니다. 애플워치를 쓰면 워치의 수면 기록(잠든·일어난 시각, 수면 단계)과 걸음수도 읽어, 휴대폰 측정이 정확한지 확인하고 개선하는 데 씁니다. 건강 앱에 기록을 쓰지는 않습니다.</string>
 	<key>NSHealthUpdateUsageDescription</key>
 	<string>Cheddar는 건강 앱에 기록을 쓰지 않습니다. 애플워치 수면 기록은 읽기만 합니다.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>밤에 휴대폰이 잠겨 있는 동안 숨소리·움직임 소리로 수면을 재기 위해 마이크를 사용합니다. 소리는 저장하거나 보내지 않고 휴대폰 안에서 숫자로만 분석합니다.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>앨범에서 식단 사진을 선택해 기록하기 위해 사진 접근 권한이 필요합니다.</string>
-	<!-- 수면 측정(Sleep/SleepRecorder.swift): 밤에 사용자가 측정을 시작하면 잠긴 동안에도 마이크 소리를
-	     분석해야 한다. 녹음 파일은 만들지 않는다. -->
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>audio</string>
@@ -78,8 +64,6 @@
 	<array>
 		<string>arm64</string>
 	</array>
-	<!-- 세로 고정. UI가 세로 기준으로 설계돼 있어 가로 레이아웃은 지원하지 않는다.
-	     아이폰 전용 출시이므로 ~ipad 항목도 두지 않는다. -->
 	<key>UISupportedInterfaceOrientations</key>
 	<array>
 		<string>UIInterfaceOrientationPortrait</string>

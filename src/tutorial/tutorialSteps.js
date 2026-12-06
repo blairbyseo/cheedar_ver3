@@ -20,7 +20,7 @@ export const TUTORIAL_STEPS = [
     target: "home-greeting",
     title: "걸음수와 수면",
     body: "휴대폰이 잰 걸음수와 어젯밤 수면을 체다가 여기서 알려줘요.\n설정의 '건강 데이터'에서 언제든 켜고 끌 수 있어요.",
-    when: () => isHealthSupported(), // 걸음수·수면은 안드로이드 앱에서만 잰다(iOS 는 아직 끔)
+    when: () => isHealthSupported(), // 걸음수·수면은 앱(안드로이드·아이폰)에서만 잰다
   },
   {
     target: "home-ranking",

@@ -4,7 +4,8 @@
  *   기록한다(앱 내장 플러그인 StepSensorPlugin.java). 삼성 헬스·Health Connect 를 거치지 않는다.
  *   2026-11-08 교체 — 삼성 헬스→Health Connect 쓰기가 기본 꺼짐이거나 몇 시간~하루씩 늦어서
  *   대부분 사용자에게 걸음이 안 들어왔다. 대신 "연결한 순간부터" 센다(과거 기록 X), 워치 걸음 X.
- * - 걸음수(iOS): 아직 HealthKit (@capgo/capacitor-health).
+ * - 걸음수(iOS): HealthKit (@capgo/capacitor-health) 에서 **아이폰이 직접 센 걸음만** 읽는다(워치 걸음 제외).
+ *   2026-12-07 — 안드로이드와 같은 기준(휴대폰 센서)으로 맞추고, 워치 걸음수는 비교용 참고 기록으로 따로 보낸다.
  * - 수면: Health Connect/HealthKit (@capgo/capacitor-health). 플러그인은 '조각' 목록만 줘서
  *   여기서 하룻밤으로 합친다(일어난 날짜 기준, 깬 구간 제외). 호흡음 측정으로 바꿀 예정.
  * 웹에서는 전부 no-op.
@@ -29,13 +30,12 @@ function isAndroid() {
 }
 
 /**
- * 건강 데이터(걸음수·수면) 연동을 켤 수 있는 플랫폼인지 — 지금은 안드로이드만.
- * 2026-11-26: iOS(HealthKit)는 App Store 심사 준비(앱 개인정보 '건강 및 피트니스', HealthKit 표시)
- * 전까지 끈다. iOS 빌드에는 플러그인도 넣지 않는다(capacitor.config.json 의 ios.includePlugins).
- * 다시 켤 때: 여기 + includePlugins + App.entitlements(HealthKit) + Info.plist(NSHealthShareUsageDescription).
+ * 걸음수 연동을 켤 수 있는 플랫폼인지 — 안드로이드·아이폰 앱.
+ * 2026-12-07: 아이폰도 켠다(to-do "수면은 마이크 사용자 시작, 걸음수는 HealthKit 센서 동시 수집, 웨어러블은 비교").
+ * 아이폰 수면은 건강 앱이 아니라 휴대폰 마이크(src/sleep/)로만 재고, 건강 앱 수면은 워치 참고 기록으로만 읽는다.
  */
 export function isHealthSupported() {
-  return isNativeApp() && isAndroid();
+  return isNativeApp() && ["android", "ios"].includes(Capacitor.getPlatform());
 }
 
 // 연동 토글 상태. 기본값은 꺼짐 — 건강 데이터는 사용자가 직접 켜는 선택 기능.
@@ -121,10 +121,11 @@ export async function checkHealthPermissions() {
     }
   }
   try {
-    const types = isAndroid() ? ["sleep"] : ["steps", "sleep"];
+    // 아이폰은 걸음수만 — 수면은 마이크로 재므로 건강 앱 수면을 기본 기록으로 쓰지 않는다
+    const types = isAndroid() ? ["sleep"] : ["steps"];
     const got = authorizedSet(await Health.checkAuthorization({ read: types }));
-    if (!isAndroid()) steps = got.has("steps");
-    sleep = got.has("sleep");
+    if (isAndroid()) sleep = got.has("sleep");
+    else steps = got.has("steps");
   } catch {
     // Health Connect 미설치 등 — 수면만 없는 것으로 본다
   }
@@ -161,7 +162,7 @@ function rangeStart(days) {
 
 /**
  * 최근 N일(오늘 포함) 일별 걸음수 합계. [{ day: "2026-10-19", steps: 6543 }, ...]
- * 안드로이드: 폰 센서(최대 10일 보관). iOS: HealthKit queryAggregated(일 합계, 중복 제거).
+ * 안드로이드: 폰 센서(최대 10일 보관). iOS: HealthKit 에서 아이폰이 센 걸음만(워치 제외).
  */
 export async function readDailySteps(days = 7) {
   if (!isNativeApp()) return [];
@@ -175,12 +176,61 @@ export async function readDailySteps(days = 7) {
       .sort((a, b) => (a.day < b.day ? -1 : 1));
   }
 
-  return readHealthAppDailySteps(days);
+  return readHealthKitDailySteps(days, isIphoneStepSample);
+}
+
+// ── 아이폰 HealthKit 걸음수를 기기별로 나눠 읽기 ──
+// 건강 앱 합계(queryAggregated)는 아이폰·워치 걸음을 합친 값이라, 기기를 나눠 보려면 조각(readSamples)을 직접 더한다.
+// 아이폰·애플워치가 센 기록은 출처 번들 ID 가 com.apple.health 로 시작하고, 이름은 기기 이름("홍길동의 iPhone")이다.
+const HEALTHKIT_STEP_SAMPLE_LIMIT = 20000;
+
+function isWatchStepSample(s) {
+  return /watch/i.test(String(s?.sourceName || ""));
+}
+
+function isAppleDeviceSample(s) {
+  return String(s?.sourceId || "").startsWith("com.apple.health");
+}
+
+/** 아이폰이 직접 센 걸음 — 워치가 아닌 애플 기기 출처. 다른 앱이 쓴 걸음은 뺀다. */
+function isIphoneStepSample(s) {
+  return isAppleDeviceSample(s) && !isWatchStepSample(s);
+}
+
+/** 애플워치가 센 걸음 — 비교용 참고 기록(syncWatchSleepIfEnabled)이 쓴다. */
+function isAppleWatchStepSample(s) {
+  return isAppleDeviceSample(s) && isWatchStepSample(s);
+}
+
+/** (아이폰) 최근 N일 HealthKit 걸음 조각 중 keep 을 통과한 것만 날짜별로 더한다. [{ day, steps }] */
+async function readHealthKitDailySteps(days, keep) {
+  const res = await Health.readSamples({
+    dataType: "steps",
+    startDate: rangeStart(days).toISOString(),
+    endDate: new Date().toISOString(),
+    limit: HEALTHKIT_STEP_SAMPLE_LIMIT,
+    ascending: true,
+  });
+  const samples = res?.samples || [];
+  // 출처 번들 ID 규칙이 기기·OS 버전마다 다를 수 있어, 애플 기기 출처가 하나도 안 잡히면 이름(watch)으로만 가른다
+  const anyApple = samples.some(isAppleDeviceSample);
+  const byDay = new Map();
+  for (const s of samples) {
+    if (anyApple ? !keep(s) : keep === isIphoneStepSample ? isWatchStepSample(s) : !isWatchStepSample(s)) continue;
+    const value = Number(s?.value);
+    if (!Number.isFinite(value) || value <= 0) continue;
+    const key = localDayString(new Date(s.startDate));
+    byDay.set(key, (byDay.get(key) || 0) + value);
+  }
+  return [...byDay.entries()]
+    .map(([day, steps]) => ({ day, steps: Math.round(steps) }))
+    .filter((r) => r.steps > 0)
+    .sort((a, b) => (a.day < b.day ? -1 : 1));
 }
 
 /**
  * 건강 앱(Health Connect / HealthKit)의 일별 걸음수 합계 — 휴대폰·워치 걸음을 건강 앱이 중복 없이 합친 값.
- * 아이폰의 걸음수 연동(꺼져 있음)과 '워치 기록 보내기'(참고 기록)가 쓴다.
+ * 안드로이드 '워치 기록 보내기'(참고 기록)가 쓴다.
  */
 async function readHealthAppDailySteps(days) {
   const res = await Health.queryAggregated({
@@ -294,7 +344,7 @@ export async function readNightlySleep(days = 7) {
 // ───────────────────────── 워치 수면 기록(참고 보관) ─────────────────────────
 // 안드로이드는 갤럭시 워치(삼성 헬스 → Health Connect), 아이폰은 애플워치(건강 앱 = HealthKit).
 // 2026-12-06: 걸음수도 같은 토글로 참고 기록(POST /api/health/steps-reference)을 보낸다.
-// 아이폰은 걸음수·수면 연동(isHealthSupported)은 여전히 끄고, 이 워치 수면 읽기만 쓴다(2026-12-05).
+// 아이폰 걸음수 참고 기록은 애플워치가 센 걸음만 보낸다(2026-12-07) — 회원 걸음수(아이폰이 센 걸음)와 견주기 위해.
 // 워치 등 건강 앱이 기록한 수면을 **단계 구간째** 서버에 올린다(POST /api/health/sleep-sessions).
 // 휴대폰 소리 측정과 같은 밤을 비교하기 위한 연구용이라, 올린 값은 **관리자 화면에서만** 본다 —
 // 회원 화면·채팅·리포트에는 쓰지 않고, 소리 측정 기록(/api/health/sleep)과도 섞이지 않는다.
@@ -470,7 +520,9 @@ export async function syncWatchSleepIfEnabled({ force = false } = {}) {
   // 걸음수 참고 기록(2026-12-06) — 회원에게 보이는 걸음수(폰 센서)와 따로, 관리자 비교용으로만 저장된다
   if (perm.steps) {
     try {
-      const days = (await readHealthAppDailySteps(7)).filter((d) => d.steps > 0);
+      const days = isAndroid()
+        ? (await readHealthAppDailySteps(7)).filter((d) => d.steps > 0)
+        : await readHealthKitDailySteps(7, isAppleWatchStepSample);
       if (days.length > 0) {
         out.stepsSaved = (await post("/api/health/steps-reference", { source: sleepSourceName(), days }))?.saved ?? 0;
       }
@@ -551,7 +603,7 @@ export async function syncHealthToServer(days = 7) {
 /**
  * 연동 켜기 전체 흐름 — 설정 토글과 홈 안내 팝업이 같이 쓴다.
  * 안드로이드: '신체 활동' 권한(걸음 센서) → Health Connect 가 있으면 수면 권한 → 바로 동기화.
- * iOS: HealthKit 에서 걸음·수면을 한 번에.
+ * iOS: HealthKit 걸음수 읽기 권한 하나(수면은 마이크로 재므로 묻지 않는다).
  * 반환: { status, stepsGranted, sleepGranted, gotSteps, gotSleep }
  *   status: "connected" | "no-data" | "denied" | "unavailable"
  *   안드로이드 걸음 센서는 연결한 순간부터 세므로 처음엔 데이터가 없어도 "connected".
@@ -568,9 +620,8 @@ export async function connectHealth() {
     // 소리 측정(src/sleep/)으로 잰다. 권한 창은 '신체 활동' 하나.
     if (stepsAvail.available) stepsGranted = await connectStepSensor();
   } else {
-    const got = authorizedSet(await Health.requestAuthorization({ read: ["steps", "sleep"] }));
+    const got = authorizedSet(await Health.requestAuthorization({ read: ["steps"] }));
     stepsGranted = got.has("steps");
-    sleepGranted = got.has("sleep");
   }
   if (!stepsGranted && !sleepGranted) return { status: "denied", stepsGranted, sleepGranted };
 
@@ -591,7 +642,9 @@ export async function connectHealth() {
 /** 연결 직후 안내 문구 — 폰 센서는 지금부터 세기 시작하므로 그렇게 알려 준다. */
 export function connectedMessage(stepsGranted, gotSleep) {
   const parts = [];
-  if (stepsGranted) parts.push("걸음수는 지금부터 휴대폰이 직접 세요.");
+  if (stepsGranted) {
+    parts.push(isAndroid() ? "걸음수는 지금부터 휴대폰이 직접 세요." : "아이폰이 센 걸음수를 건강 앱에서 가져와요.");
+  }
   if (gotSleep) parts.push("수면 기록도 연결됐어요.");
   return `연결됐어요! ${parts.join(" ")} 체다가 대화할 때 참고할게요.`;
 }
