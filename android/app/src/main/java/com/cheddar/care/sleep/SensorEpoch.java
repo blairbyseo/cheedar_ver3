@@ -6,9 +6,8 @@ import java.util.Map;
 /**
  * 30초 한 칸 동안의 밝기(조도센서)·움직임(가속도센서) 메모장. 2026-11-30 추가.
  *
- * **기록만 한다 — 수면 판정(EpochClassifier·NightSummary)에는 쓰지 않는다.** 며칠치를 모아
- * '불 꺼진 시각'과 지금 계산되는 '잠든 시각'이 얼마나 다른지, 움직임이 잡히는 밤이 얼마나 되는지 본 뒤에
- * 규칙에 넣을지 정한다. 안드로이드 API 를 쓰지 않아 기기 없이 시험할 수 있다(센서 연결은 SleepSensors).
+ * 2026-12-06 부터 수면 판정에 쓴다(SleepRules — 손에 듦·뒤척임·불 켜짐). 그 전 일주일은 기록만 했다.
+ * 안드로이드 API 를 쓰지 않아 기기 없이 시험할 수 있다(센서 연결은 SleepSensors).
  *
  * 센서 스레드(onLight/onAccel)와 녹음 스레드(take)가 함께 부르므로 모두 synchronized.
  */
@@ -154,9 +153,16 @@ final class SensorEpoch {
      *     rms 평균 소리 크기 × 1,000,000 · rms_sd 크기의 표준편차 × 1,000,000 · speech 말소리 비율 × 1,000
      *     breath_ms 숨 주기(ms, 안 잡혔으면 null) · breath_cv 숨 간격 변동계수 × 1,000(숨이 안 잡혔으면 null)
      *   마이크 감도가 기종마다 달라 rms 는 기종 사이에 그대로 비교할 수 없다.
+     * - pick(선택, 2026-12-06): 엎어 둔 폰을 집은 순간들 [[첫 칸부터 몇 초 뒤, 집은 뒤 3초 최대 밝기], …]. 없으면 키도 없다.
      * 칸이 없거나 너무 많으면 null(묶음 없음). 센서가 없는 폰은 센서 배열이 전부 null 이다.
      */
     static String seriesJson(List<Epoch> epochs, Map<Long, Reading> readings) {
+        return seriesJson(epochs, readings, java.util.Collections.emptyList());
+    }
+
+    static final int MAX_PICKUPS = 200;
+
+    static String seriesJson(List<Epoch> epochs, Map<Long, Reading> readings, List<long[]> pickups) {
         int n = epochs.size();
         if (n == 0 || n > MAX_SERIES_EPOCHS) return null;
         long start = epochs.get(0).endMs;
@@ -183,9 +189,17 @@ final class SensorEpoch {
             breathMs.append(sep).append(breath ? String.valueOf(clamp(Math.round(e.breathPeriodS * 1000.0), 0, 20_000)) : "null");
             breathCv.append(sep).append(breath ? String.valueOf(clamp(Math.round(e.breathPeriodCv * 1000.0), 0, 10_000)) : "null");
         }
+        StringBuilder pick = new StringBuilder();
+        int picks = 0;
+        for (long[] p : pickups) {
+            long sec = Math.round((p[0] - start) / 1000.0);
+            if (sec < -60 || sec > 86_400 || picks >= MAX_PICKUPS) continue;
+            pick.append(picks++ == 0 ? "" : ",").append('[').append(sec).append(',').append(clamp(p[1], 0, MAX_LUX)).append(']');
+        }
         return "{\"v\":" + SERIES_VERSION + ",\"start_ms\":" + start
             + ",\"t\":[" + t + "],\"phase\":[" + phase + "],\"lux\":[" + lux + "],\"move\":[" + move
             + "],\"peak\":[" + peak + "],\"face\":[" + face + "],\"rms\":[" + rms + "],\"rms_sd\":[" + rmsSd
-            + "],\"speech\":[" + speech + "],\"breath_ms\":[" + breathMs + "],\"breath_cv\":[" + breathCv + "]}";
+            + "],\"speech\":[" + speech + "],\"breath_ms\":[" + breathMs + "],\"breath_cv\":[" + breathCv + "]"
+            + (picks > 0 ? ",\"pick\":[" + pick + "]" : "") + "}";
     }
 }

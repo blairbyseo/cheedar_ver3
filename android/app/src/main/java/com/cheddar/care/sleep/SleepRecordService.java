@@ -36,13 +36,15 @@ import java.time.ZoneId;
 /**
  * '매일 밤 자동 수면 측정' 서비스. 홈 팝업의 [허용](또는 설정 토글)으로 한 번 켜면 계속 떠 있다.
  *
- * 마이크는 '밤(밤 9시~오전 9시) + 휴대폰 화면이 꺼져 있을 때'만 켠다(SleepAuto).
+ * 마이크는 '밤 9시~오전 9시에 시작해 낮 12시까지 + 휴대폰 화면이 꺼져 있을 때'만 켠다(SleepAuto).
  * - 화면 꺼짐 → 그 밤의 측정을 시작하거나(첫 번째) 이어서 잰다
  * - 잠금 해제 → 폰을 쓰는 중 = 깨어 있음. 마이크를 멈추고, 그 시간은 나중에 '깸' 칸으로 채운다
  *   (알림으로 잠금화면만 켜진 것은 쓰는 게 아니므로 계속 잰다 — 2026-11-25)
- * - 아침 첫 잠금 해제(5시 이후·3시간 넘게 잰 뒤) 또는 오전 9시 이후 → 그 밤 측정 끝, 결과 계산
+ * - 아침 잠금 해제(5시 이후·3시간 넘게 잰 뒤) → 끝내지 않고 그때까지의 결과만 먼저 만들어 보낸다
+ *   (다시 자는 잠·늦잠을 놓치지 않으려고 — 2026-12-06 사용자 결정)
+ * - 낮 12시 → 그 밤 측정 끝, 최종 결과 계산
  * 읽은 소리는 다음 읽기에 덮어써져 어디에도 남지 않는다. 남는 건 30초 판정뿐.
- * 마이크로 재는 동안 밝기·움직임 센서 값도 30초마다 함께 적는다(SleepSensors — 기록만, 판정에는 안 씀).
+ * 마이크로 재는 동안 밝기·움직임 센서 값도 30초마다 함께 적는다(SleepSensors — SleepRules 가 판정에 쓴다).
  *
  * 왜 계속 떠 있나: Android 14 이상은 백그라운드에서 마이크 서비스를 '새로 시작'하지 못하게 한다.
  * 앱 화면에서 켠 서비스가 살아 있으면 밤에 다시 마이크를 쓸 수 있다. 시스템이 서비스를 죽이거나
@@ -84,7 +86,12 @@ public class SleepRecordService extends Service {
     private long sessionStartMs;
     private long pausedAtMs;               // 화면이 켜져 멈춘 시각(0 = 멈춤 아님)
     private BroadcastReceiver screenReceiver;
-    private SleepSensors sensors;          // 밝기·움직임 기록(판정에는 안 씀) — 마이크로 재는 동안만 켠다
+    private SleepSensors sensors;          // 밝기·움직임 — 마이크로 재는 동안(+ 멈춘 뒤 4초)만 켠다
+    /** 잠금 해제로 멈춘 뒤에도 잠깐 센서를 둔다 — 폰을 집은 직후 3초의 밝기를 마저 재려고(PickupLight). */
+    private static final long SENSOR_LINGER_MS = 4_000L;
+    private final Runnable stopSensors = () -> {
+        if (sensors != null && !recording) sensors.stop();
+    };
 
     private SleepSessionStore store() {
         return SleepSessionStore.get(this);
@@ -158,7 +165,7 @@ public class SleepRecordService extends Service {
             sessionStartMs = store().startedAt();
             PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
             if (pm != null && pm.isInteractive() && !keyguardLocked()) {
-                // 잠금이 풀린 채 다시 떴다 = 사용자가 폰을 쓰는 중. 아침이면 그 밤을 끝내고,
+                // 잠금이 풀린 채 다시 떴다 = 사용자가 폰을 쓰는 중. 낮 12시가 지났으면 그 밤을 끝내고,
                 // 아니면 '잠시 멈춤'으로 두어 다음 화면 꺼짐 때 그 사이를 '깸'으로 채우고 이어 잰다
                 long now = System.currentTimeMillis();
                 if (SleepAuto.shouldEndOnUnlock(sessionStartMs, now, zone())) endSession(true);
@@ -247,11 +254,16 @@ public class SleepRecordService extends Service {
         SleepUploader.uploadAsync(this, false);
         if (!store().isActive()) return;
         if (sessionStartMs == 0) sessionStartMs = store().startedAt();
-        if (SleepAuto.shouldEndOnUnlock(sessionStartMs, System.currentTimeMillis(), zone())) {
-            Log.i(TAG, "아침 잠금 해제 — 그 밤 측정 끝");
+        long now = System.currentTimeMillis();
+        if (SleepAuto.shouldEndOnUnlock(sessionStartMs, now, zone())) {
+            Log.i(TAG, "낮 12시가 지난 뒤의 잠금 해제 — 그 밤 측정 끝");
             endSession(true);
-        } else if (recording) {
-            pauseMic(); // 밤중에 잠금을 풀었다 = 폰을 쓰는 중. 다시 화면이 꺼지면 이어 잰다
+            return;
+        }
+        if (recording) pauseMic(); // 잠금을 풀었다 = 폰을 쓰는 중. 다시 화면이 꺼지면 이어 잰다
+        if (SleepAuto.isMorningUnlock(sessionStartMs, now, zone())) {
+            // 아침: 측정은 계속하고, 지금까지의 결과를 먼저 만들어 보낸다(홈 카드·서버에 아침부터 보이도록)
+            new Thread(() -> store().publishProvisional(), "cheddar-sleep-provisional").start();
         }
     }
 
@@ -271,12 +283,13 @@ public class SleepRecordService extends Service {
             }
             wakeLock.acquire(WAKE_LOCK_TIMEOUT_MS);
         }
-        // 녹음 중엔 CPU 가 깨어 있어 일반 타이머로 오전 9시 종료를 건다
+        // 녹음 중엔 CPU 가 깨어 있어 일반 타이머로 낮 12시 종료를 건다
         main.removeCallbacks(hardEnd);
         main.postDelayed(hardEnd, Math.max(0, SleepAuto.hardEndMs(sessionStartMs, zone()) - System.currentTimeMillis()));
         refreshNotification();
 
-        if (sensors == null) sensors = new SleepSensors(this);
+        main.removeCallbacks(stopSensors);
+        if (sensors == null) sensors = new SleepSensors(this, (t, lux) -> store().appendPickup(t, lux));
         sensors.start();
         worker = new Thread(this::recordLoop, "cheddar-sleep-rec");
         worker.start();
@@ -298,7 +311,7 @@ public class SleepRecordService extends Service {
 
     private final Runnable hardEnd = () -> {
         if (store().isActive()) {
-            Log.i(TAG, "오전 9시 — 그 밤 측정 끝");
+            Log.i(TAG, "낮 12시 — 그 밤 측정 끝");
             endSession(true);
         }
     };
@@ -359,7 +372,14 @@ public class SleepRecordService extends Service {
     private void onMicStopped(StopReason reason) {
         recording = false;
         main.removeCallbacks(hardEnd);
-        if (sensors != null) sensors.stop();
+        boolean paused = reason == StopReason.PAUSE && !endAfterStop;
+        if (paused) {
+            // 화면을 쓰기 시작한 것 — 폰을 집은 직후의 밝기를 마저 재고 끈다(화면이 켜져 있어 CPU 는 깨어 있다)
+            main.removeCallbacks(stopSensors);
+            main.postDelayed(stopSensors, SENSOR_LINGER_MS);
+        } else if (sensors != null) {
+            sensors.stop();
+        }
         if (wakeLock != null && wakeLock.isHeld()) wakeLock.release();
 
         if (reason == StopReason.MIC_FAILED) {
@@ -442,6 +462,7 @@ public class SleepRecordService extends Service {
         }
         unregisterScreenReceiver();
         main.removeCallbacks(hardEnd);
+        main.removeCallbacks(stopSensors);
         if (sensors != null) sensors.stop();
         if (wakeLock != null && wakeLock.isHeld()) wakeLock.release();
         running = false;
@@ -495,8 +516,8 @@ public class SleepRecordService extends Service {
             PendingIntent stopPi = PendingIntent.getService(this, 3, stop, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
             title = "수면 측정 중";
             text = recording
-                ? "소리는 저장하지 않고 휴대폰 안에서만 분석해요. 아침에 잠금을 풀면 자동으로 끝나요"
-                : "화면이 켜져 있는 동안은 잠시 멈춰요. 아침에 잠금을 풀면 자동으로 끝나요";
+                ? "소리는 저장하지 않고 휴대폰 안에서만 분석해요. 낮 12시에 자동으로 끝나요"
+                : "화면이 켜져 있는 동안은 잠시 멈춰요. 낮 12시에 자동으로 끝나요";
             b.addAction(0, "오늘 측정 끝내기", stopPi);
         } else {
             Intent off = new Intent(this, SleepRecordService.class).setAction(ACTION_AUTO_OFF);

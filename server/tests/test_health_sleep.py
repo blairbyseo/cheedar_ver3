@@ -284,6 +284,21 @@ def test_sleep_sensor_series_v2_keeps_sound_features(client, db_session, monkeyp
     assert row.sensor_series["breath_ms"] == [None, 4000, None]
 
 
+def test_sleep_sensor_series_keeps_pickup_light(client, db_session, monkeypatch):
+    """엎어 둔 폰을 집은 순간의 밝기(pick)는 선택 항목 — 있으면 저장하고, 형식이 틀리면 그 항목만 버린다."""
+    session, user = db_session
+    monkeypatch.setattr("app.routers.health.kst_today", lambda: date(2026, 10, 19))
+
+    assert _post_night(client, _series_v2(pick=[[7200, 64], [9000, 0]])).status_code == 200
+    row = session.query(DailySleep).filter_by(user_id=user.id).one()
+    assert row.sensor_series["pick"] == [[7200, 64], [9000, 0]]
+
+    assert _post_night(client, _series_v2(pick=[[7200, "밝음"]])).status_code == 200
+    session.expire_all()
+    row = session.query(DailySleep).filter_by(user_id=user.id).one()
+    assert row.sensor_series == _series_v2()
+
+
 @pytest.mark.parametrize(
     "bad",
     [

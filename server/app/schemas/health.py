@@ -82,7 +82,30 @@ def clean_sensor_series(v: object) -> dict | None:
             elif not isinstance(x, int) or isinstance(x, bool) or not lo <= x <= hi:
                 return None
         out[key] = arr
+    pick = _clean_pickups(v.get("pick"))
+    if pick:
+        out["pick"] = pick
     return out
+
+
+SENSOR_SERIES_MAX_PICKUPS = 200
+
+
+def _clean_pickups(v: object) -> list[list[int]] | None:
+    """엎어 둔 폰을 집은 순간들 [[첫 칸부터 몇 초 뒤, 집은 뒤 3초 최대 밝기], …] (앱 2026-12-06+, 선택).
+
+    형식이 다르면 이 항목만 버린다 — 나머지 센서 묶음은 그대로 저장한다.
+    """
+    if not isinstance(v, list) or not 0 < len(v) <= SENSOR_SERIES_MAX_PICKUPS:
+        return None
+    for p in v:
+        if not isinstance(p, list) or len(p) != 2:
+            return None
+        if any(not isinstance(x, int) or isinstance(x, bool) for x in p):
+            return None
+        if not -60 <= p[0] <= 86_400 or not 0 <= p[1] <= 100_000:
+            return None
+    return v
 
 
 class SleepNightIn(BaseModel):

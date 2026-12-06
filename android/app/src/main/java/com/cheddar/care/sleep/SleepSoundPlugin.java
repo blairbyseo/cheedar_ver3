@@ -77,6 +77,7 @@ public class SleepSoundPlugin extends Plugin {
         ret.put("running", store().isActive());       // 오늘 밤 측정이 진행 중(화면 켜져 잠시 멈춘 때 포함)
         ret.put("recording", SleepRecordService.isRecording());
         ret.put("startedAt", store().startedAt());
+        ret.put("sessionId", store().sessionId());
         ret.put("autoEnabled", store().isAutoEnabled());
         ret.put("autoArmed", SleepRecordService.isRunning());
         call.resolve(ret);
