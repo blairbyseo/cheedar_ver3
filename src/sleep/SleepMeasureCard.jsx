@@ -1,8 +1,8 @@
 /* 홈 '수면' 카드 — 결과만 보여 준다(안드로이드 앱). 2026-11-08 사용자 결정으로 단순화.
  *
  * 켜기는 홈 팝업(HealthInvite)의 [허용] 한 번, 끄기는 설정 → 건강 데이터.
- * 측정은 '매일 밤 자동'(SleepRecordService) — 밤에 스스로 시작, 낮 12시에 끝(안드로이드, 2026-12-06).
- * 아침에 잠금을 풀면 그때까지의 결과가 먼저 나온다(측정은 12시까지 계속) — 그 결과가 있으면 '재는 중' 대신 보여 준다.
+ * 측정은 '매일 밤 자동'(SleepRecordService) — 밤에 스스로 시작, 오전 11시에 끝(안드로이드, 2026-12-07).
+ * 아침에 잠금을 풀면 그때까지의 결과가 먼저 나온다(측정은 11시까지 계속) — 그 결과가 있으면 '재는 중' 대신 보여 준다.
  * 그래서 홈에는 어젯밤 결과(또는 지금 재는 중)만 한 줄로 보여 주고, 아무것도 없으면 카드를 숨긴다.
  * 결과는 숫자와 시각만 보여 준다(설명 문구 없이 — 2026-11-08 사용자 결정). 평가·목표도 없이 사실만.
  *
@@ -73,7 +73,7 @@ export default function SleepMeasureCard() {
   const [notice, setNotice] = useState("");
 
   const manual = isSleepManualStart();
-  // 안드로이드: 아침에 먼저 나온 결과(같은 측정)가 있으면 12시 전이라도 결과를 보여 준다
+  // 안드로이드: 아침에 먼저 나온 결과(같은 측정)가 있으면 11시 전이라도 결과를 보여 준다
   const hasResult = !manual && !!last && !!status?.sessionId && last.sessionId === status.sessionId;
   const running = !!status?.running && !hasResult;
   const armed = manual && !!status?.autoArmed;

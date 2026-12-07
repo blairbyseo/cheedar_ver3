@@ -36,13 +36,13 @@ import java.time.ZoneId;
 /**
  * '매일 밤 자동 수면 측정' 서비스. 홈 팝업의 [허용](또는 설정 토글)으로 한 번 켜면 계속 떠 있다.
  *
- * 마이크는 '밤 9시~오전 9시에 시작해 낮 12시까지 + 휴대폰 화면이 꺼져 있을 때'만 켠다(SleepAuto).
+ * 마이크는 '밤 9시~오전 9시에 시작해 오전 11시까지 + 휴대폰 화면이 꺼져 있을 때'만 켠다(SleepAuto).
  * - 화면 꺼짐 → 그 밤의 측정을 시작하거나(첫 번째) 이어서 잰다
  * - 잠금 해제 → 폰을 쓰는 중 = 깨어 있음. 마이크를 멈추고, 그 시간은 나중에 '깸' 칸으로 채운다
  *   (알림으로 잠금화면만 켜진 것은 쓰는 게 아니므로 계속 잰다 — 2026-11-25)
  * - 아침 잠금 해제(5시 이후·3시간 넘게 잰 뒤) → 끝내지 않고 그때까지의 결과만 먼저 만들어 보낸다
  *   (다시 자는 잠·늦잠을 놓치지 않으려고 — 2026-12-06 사용자 결정)
- * - 낮 12시 → 그 밤 측정 끝, 최종 결과 계산
+ * - 오전 11시 → 그 밤 측정 끝, 최종 결과 계산
  * 읽은 소리는 다음 읽기에 덮어써져 어디에도 남지 않는다. 남는 건 30초 판정뿐.
  * 마이크로 재는 동안 밝기·움직임 센서 값도 30초마다 함께 적는다(SleepSensors — SleepRules 가 판정에 쓴다).
  *
@@ -165,7 +165,7 @@ public class SleepRecordService extends Service {
             sessionStartMs = store().startedAt();
             PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
             if (pm != null && pm.isInteractive() && !keyguardLocked()) {
-                // 잠금이 풀린 채 다시 떴다 = 사용자가 폰을 쓰는 중. 낮 12시가 지났으면 그 밤을 끝내고,
+                // 잠금이 풀린 채 다시 떴다 = 사용자가 폰을 쓰는 중. 오전 11시가 지났으면 그 밤을 끝내고,
                 // 아니면 '잠시 멈춤'으로 두어 다음 화면 꺼짐 때 그 사이를 '깸'으로 채우고 이어 잰다
                 long now = System.currentTimeMillis();
                 if (SleepAuto.shouldEndOnUnlock(sessionStartMs, now, zone())) endSession(true);
@@ -256,7 +256,7 @@ public class SleepRecordService extends Service {
         if (sessionStartMs == 0) sessionStartMs = store().startedAt();
         long now = System.currentTimeMillis();
         if (SleepAuto.shouldEndOnUnlock(sessionStartMs, now, zone())) {
-            Log.i(TAG, "낮 12시가 지난 뒤의 잠금 해제 — 그 밤 측정 끝");
+            Log.i(TAG, "오전 11시가 지난 뒤의 잠금 해제 — 그 밤 측정 끝");
             endSession(true);
             return;
         }
@@ -283,7 +283,7 @@ public class SleepRecordService extends Service {
             }
             wakeLock.acquire(WAKE_LOCK_TIMEOUT_MS);
         }
-        // 녹음 중엔 CPU 가 깨어 있어 일반 타이머로 낮 12시 종료를 건다
+        // 녹음 중엔 CPU 가 깨어 있어 일반 타이머로 오전 11시 종료를 건다
         main.removeCallbacks(hardEnd);
         main.postDelayed(hardEnd, Math.max(0, SleepAuto.hardEndMs(sessionStartMs, zone()) - System.currentTimeMillis()));
         refreshNotification();
@@ -311,7 +311,7 @@ public class SleepRecordService extends Service {
 
     private final Runnable hardEnd = () -> {
         if (store().isActive()) {
-            Log.i(TAG, "낮 12시 — 그 밤 측정 끝");
+            Log.i(TAG, "오전 11시 — 그 밤 측정 끝");
             endSession(true);
         }
     };
@@ -516,8 +516,8 @@ public class SleepRecordService extends Service {
             PendingIntent stopPi = PendingIntent.getService(this, 3, stop, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
             title = "수면 측정 중";
             text = recording
-                ? "소리는 저장하지 않고 휴대폰 안에서만 분석해요. 낮 12시에 자동으로 끝나요"
-                : "화면이 켜져 있는 동안은 잠시 멈춰요. 낮 12시에 자동으로 끝나요";
+                ? "소리는 저장하지 않고 휴대폰 안에서만 분석해요. 오전 11시에 자동으로 끝나요"
+                : "화면이 켜져 있는 동안은 잠시 멈춰요. 오전 11시에 자동으로 끝나요";
             b.addAction(0, "오늘 측정 끝내기", stopPi);
         } else {
             Intent off = new Intent(this, SleepRecordService.class).setAction(ACTION_AUTO_OFF);

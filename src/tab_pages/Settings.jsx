@@ -806,7 +806,7 @@ function Settings({ onReplayTutorial }) {
               <div className="notification-row-info">
                 <p className="notification-row-title">수면 자동 기록</p>
                 <p className="notification-row-desc">
-                  밤부터 낮 12시까지 휴대폰 화면이 꺼져 있을 때 소리와 움직임·밝기로 잠을 재요.
+                  밤부터 오전 11시까지 휴대폰 화면이 꺼져 있을 때 소리와 움직임·밝기로 잠을 재요.
                   소리는 저장하지 않고 휴대폰 안에서만 분석해요
                 </p>
                 {healthStatus?.sleep_latest_day && (
