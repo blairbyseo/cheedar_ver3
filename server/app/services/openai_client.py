@@ -1,6 +1,7 @@
 import base64
 import json
 import logging
+import re
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -313,6 +314,15 @@ MEDIA_TYPE_BY_SUFFIX = {
 }
 
 
+# 초기 gpt-5 (gpt-5 / gpt-5-mini / gpt-5-nano) 만 reasoning_effort='minimal' 을 받는다.
+# gpt-5.1 이후(gpt-5.4-mini 등)와 gpt-6 계열은 'minimal' 을 400 으로 거부하고 'none' 을 받는다.
+_LEGACY_GPT5 = re.compile(r"^gpt-5(-mini|-nano)?(-\d{4}-\d{2}-\d{2})?$")
+
+
+def _lowest_reasoning_effort(model: str) -> str:
+    return "minimal" if _LEGACY_GPT5.match(model) else "none"
+
+
 def _client() -> OpenAI:
     return OpenAI(api_key=settings.openai_api_key)
 
@@ -392,8 +402,8 @@ def _chat_json(
         # gpt-5 계열은 reasoning model. 'low' 로 둬도 reasoning 이 예산을 전부
         # 소진해 content='' + finish_reason='length' 로 끝나는 케이스가 있어
         # (특히 vision+JSON) 'minimal' 로 낮춰 출력에 예산을 남긴다.
-        # gpt-6 계열은 'minimal' 대신 'none' 을 받는다.
-        kwargs["reasoning_effort"] = "none" if resolved.startswith("gpt-6") else "minimal"
+        # gpt-5.1 이후·gpt-6 계열은 'minimal' 대신 'none' 을 받는다.
+        kwargs["reasoning_effort"] = _lowest_reasoning_effort(resolved)
     else:
         kwargs["max_tokens"] = int(max_tokens)
         kwargs["temperature"] = float(temperature)
@@ -677,7 +687,7 @@ def weekly_feedback_text(summary: str, survey_context: str | None = None) -> str
     kwargs: dict[str, Any] = {"model": resolved, "messages": messages}
     if resolved.startswith(("gpt-5", "gpt-6")):
         kwargs["max_completion_tokens"] = 600
-        kwargs["reasoning_effort"] = "none" if resolved.startswith("gpt-6") else "minimal"
+        kwargs["reasoning_effort"] = _lowest_reasoning_effort(resolved)
     else:
         kwargs["max_tokens"] = 300
         kwargs["temperature"] = 0.7
