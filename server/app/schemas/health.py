@@ -195,6 +195,26 @@ class HealthStatusOut(BaseModel):
     sleep_latest_minutes: int | None = None
 
 
+class SleepWeekDayOut(BaseModel):
+    """주간 리포트 '이번 주 수면' 시트의 하루(일어난 날 기준). 기록 없으면 asleep_minutes=None."""
+
+    day: DateType
+    asleep_minutes: int | None = None
+    bed_start: datetime | None = None
+    wake_end: datetime | None = None
+    # False 면 너무 짧게 잡힌 밤 — 평균에서 빠지고 화면에선 흐리게('부정확할 수 있음')
+    counted: bool = False
+
+
+class SleepWeekOut(BaseModel):
+    """GET /api/health/sleep/week — 월~일 7칸 + 그 주 밤 평균(주간 리포트 카드와 같은 계산)."""
+
+    start: DateType
+    end: DateType
+    avg_minutes: int | None = None
+    days: list[SleepWeekDayOut]
+
+
 class HealthGreetingOut(BaseModel):
     """홈 인삿말 한 줄. 쓸 건강 데이터가 없으면 text=None → 홈은 기존 인사말 사용."""
 

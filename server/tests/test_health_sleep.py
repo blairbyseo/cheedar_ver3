@@ -314,3 +314,60 @@ def test_sleep_bad_sensor_series_v2_dropped_but_night_saved(client, db_session, 
     assert _post_night(client, bad).status_code == 200
     row = session.query(DailySleep).filter_by(user_id=user.id).one()
     assert row.asleep_minutes == 400 and row.sensor_series is None
+
+
+def _night(session, user, day, minutes, bed=None, wake=None):
+    session.add(
+        DailySleep(user_id=user.id, day=day, asleep_minutes=minutes, bed_start=bed, wake_end=wake)
+    )
+    session.commit()
+
+
+def test_sleep_week_lists_seven_days_with_card_average(client, db_session, monkeypatch):
+    session, user = db_session
+    # 오늘을 수요일(12/16)로 두면 이번 주는 12/14(월)~12/20(일)
+    monkeypatch.setattr("app.routers.health.kst_today", lambda: date(2026, 12, 16))
+    _night(
+        session, user, date(2026, 12, 14), 410,
+        bed=datetime(2026, 12, 13, 15, 20, tzinfo=timezone.utc),
+        wake=datetime(2026, 12, 13, 22, 10, tzinfo=timezone.utc),
+    )
+    _night(session, user, date(2026, 12, 15), 30)  # 너무 짧게 잡힌 밤
+    _night(session, user, date(2026, 12, 13), 500)  # 지난주 일요일 — 이번 주에 안 섞임
+
+    res = client.get("/api/health/sleep/week")
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert body["start"] == "2026-12-14" and body["end"] == "2026-12-20"
+    assert [d["day"] for d in body["days"]][0] == "2026-12-14"
+    assert len(body["days"]) == 7
+    mon, tue, wed = body["days"][:3]
+    assert mon["asleep_minutes"] == 410 and mon["counted"] is True
+    assert mon["bed_start"].startswith("2026-12-13T15:20") and mon["wake_end"].startswith("2026-12-13T22:10")
+    assert tue["asleep_minutes"] == 30 and tue["counted"] is False
+    assert wed["asleep_minutes"] is None and wed["counted"] is False
+    # 짧은 밤은 평균에서 빠진다 — 주간 리포트 카드(weekly_avg_sleep_minutes)와 같은 값
+    assert body["avg_minutes"] == 410
+    assert body["avg_minutes"] == sleep_context.weekly_avg_sleep_minutes(session, user.id, date(2026, 12, 14))
+
+
+def test_sleep_week_previous_week_and_clamps(client, db_session, monkeypatch):
+    session, user = db_session
+    monkeypatch.setattr("app.routers.health.kst_today", lambda: date(2026, 12, 16))
+    _night(session, user, date(2026, 12, 13), 500)
+
+    prev = client.get("/api/health/sleep/week", params={"start": "2026-12-10"}).json()
+    assert prev["start"] == "2026-12-07"
+    assert prev["days"][-1]["asleep_minutes"] == 500
+    assert prev["avg_minutes"] == 500
+
+    # 미래 주는 이번 주로, 너무 먼 과거는 8주 전으로 당긴다
+    assert client.get("/api/health/sleep/week", params={"start": "2027-01-20"}).json()["start"] == "2026-12-14"
+    assert client.get("/api/health/sleep/week", params={"start": "2026-01-01"}).json()["start"] == "2026-10-26"
+
+
+def test_sleep_week_empty_user(client, monkeypatch):
+    monkeypatch.setattr("app.routers.health.kst_today", lambda: date(2026, 12, 16))
+    body = client.get("/api/health/sleep/week").json()
+    assert body["avg_minutes"] is None
+    assert all(d["asleep_minutes"] is None for d in body["days"])

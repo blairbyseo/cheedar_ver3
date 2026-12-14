@@ -6,13 +6,15 @@
   관리자 화면에서만 보고, 회원 화면·채팅·리포트에는 쓰지 않는다)
 - GET  /api/health/status : 마지막으로 동기화된 날/값(설정 화면 표시용)
 - GET  /api/health/greeting : 홈 인삿말 한 줄(services/health_greeting.py)
+- GET  /api/health/sleep/week : 주간 리포트 '이번 주 수면' — 월~일 날짜별 수면(일어난 날 기준)
 
 둘 다 포인트 적립에 쓰지 않는다. 저장만 하고, 맥락 변환은
 services/steps_context.py · services/sleep_context.py 가 맡는다.
 """
+from datetime import date as DateType
 from datetime import datetime, timedelta
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -30,6 +32,8 @@ from app.schemas.health import (
     SleepReferenceSyncIn,
     SleepReferenceSyncOut,
     SleepSyncIn,
+    SleepWeekDayOut,
+    SleepWeekOut,
     StepReferenceSyncIn,
     StepsSyncIn,
     StepsSyncOut,
@@ -37,7 +41,11 @@ from app.schemas.health import (
 from app.services.health_greeting import build_home_greeting
 from app.services.motivation import eating_high_risk, latest_completed_survey
 from app.services.record_dates import KST, kst_today
-from app.services.sleep_context import sleep_source_rank
+from app.services.sleep_context import (
+    is_counted_night,
+    sleep_source_rank,
+    weekly_avg_sleep_minutes,
+)
 
 router = APIRouter(prefix="/api/health", tags=["health"])
 
@@ -285,4 +293,58 @@ def health_greeting(
         text=build_home_greeting(
             db, current_user.id, hour=datetime.now(KST).hour, high_risk=high_risk
         )
+    )
+
+
+# 주간 리포트에서 거슬러 볼 수 있는 범위(주간 비교 그래프와 같은 8주).
+_SLEEP_WEEK_BACK = 8
+
+
+@router.get("/sleep/week", response_model=SleepWeekOut)
+def sleep_week(
+    start: DateType | None = Query(default=None, description="그 주의 아무 날(생략하면 이번 주)"),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> SleepWeekOut:
+    """월~일 7칸의 수면. 평균은 주간 리포트 카드(weekly_avg_sleep_minutes)와 같은 계산이라
+    카드 숫자와 시트 점선이 어긋나지 않는다. 이번 주보다 미래거나 8주보다 먼 과거는 범위 안으로 당긴다."""
+    today = kst_today()
+    this_monday = today - timedelta(days=today.weekday())
+    base = start or today
+    monday = base - timedelta(days=base.weekday())
+    monday = min(monday, this_monday)
+    monday = max(monday, this_monday - timedelta(weeks=_SLEEP_WEEK_BACK - 1))
+    sunday = monday + timedelta(days=6)
+
+    rows = {
+        r.day: r
+        for r in db.execute(
+            select(DailySleep).where(
+                DailySleep.user_id == current_user.id,
+                DailySleep.day >= monday,
+                DailySleep.day <= sunday,
+            )
+        ).scalars()
+    }
+    days: list[SleepWeekDayOut] = []
+    for i in range(7):
+        day = monday + timedelta(days=i)
+        row = rows.get(day)
+        if row is None:
+            days.append(SleepWeekDayOut(day=day))
+            continue
+        days.append(
+            SleepWeekDayOut(
+                day=day,
+                asleep_minutes=row.asleep_minutes,
+                bed_start=_as_utc(row.bed_start) if row.bed_start else None,
+                wake_end=_as_utc(row.wake_end) if row.wake_end else None,
+                counted=is_counted_night(row.asleep_minutes),
+            )
+        )
+    return SleepWeekOut(
+        start=monday,
+        end=sunday,
+        avg_minutes=weekly_avg_sleep_minutes(db, current_user.id, monday),
+        days=days,
     )

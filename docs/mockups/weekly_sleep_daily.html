@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>주간 리포트 · 일별 수면 보기 (제안)</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: "Malgun Gothic", "Apple SD Gothic Neo", sans-serif; background: #F4F3EE; color: #2C2C2A; word-break: keep-all; }
+  .wrap { width: 760px; padding: 28px 32px 26px; }
+  h1 { font-size: 22px; margin: 0 0 4px; font-weight: 700; }
+  .sub { margin: 0 0 22px; color: #5F5E5A; font-size: 14px; }
+  .row { display: flex; gap: 28px; align-items: flex-start; justify-content: center; }
+  .col { width: 320px; }
+  .cap { font-size: 14px; font-weight: 700; margin: 0 0 10px; color: #3C3489; }
+  .cap span { display: inline-block; width: 22px; height: 22px; line-height: 22px; text-align: center; border-radius: 50%; background: #534AB7; color: #fff; font-size: 13px; margin-right: 6px; }
+  .phone { width: 320px; height: 560px; border-radius: 30px; border: 7px solid #2C2C2A; background: #FAFAF7; overflow: hidden; position: relative; font-size: 13px; }
+  .note { margin: 10px 4px 0; font-size: 12.5px; color: #5F5E5A; line-height: 1.6; }
+  .arrow { align-self: center; font-size: 30px; color: #8C7FD6; margin-top: 30px; }
+  .bars-mini { display: flex; align-items: flex-end; gap: 3px; height: 24px; margin-top: 7px; }
+  .bars-mini div { flex: 1; border-radius: 2px; background: #AFA9EC; }
+  .chart { position: relative; height: 180px; margin-top: 14px; display: flex; align-items: flex-end; gap: 9px; padding-top: 20px; }
+  .bar { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; height: 100%; }
+  .bar .fill { width: 100%; max-width: 28px; border-radius: 6px 6px 2px 2px; background: #8C7FD6; }
+  .bar .lbl { font-size: 11.5px; color: #5F5E5A; margin-top: 5px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1 style="margin-bottom:22px">주간 리포트 · 일별 수면 보기</h1>
+
+  <div class="row">
+    <!-- ① -->
+    <div class="col">
+      <p class="cap"><span>1</span>주간 리포트의 수면 카드</p>
+      <div class="phone">
+        <div style="padding:15px 16px;font-size:16px;font-weight:700;border-bottom:1px solid #EEE;background:#fff">‹&nbsp; 이번 주 리포트</div>
+        <div style="padding:16px">
+          <p style="margin:0 0 10px;font-weight:700;font-size:14px">걸음수 · 수면</p>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+            <div style="background:#FFF3C4;border-radius:12px;padding:12px">
+              <p style="margin:0;color:#854F0B;font-size:12px">걸음수</p>
+              <p style="margin:5px 0 0;font-size:21px;font-weight:700;color:#633806">5,820</p>
+              <p style="margin:2px 0 0;color:#854F0B;font-size:11px">걸음 (하루 평균)</p>
+            </div>
+            <div style="background:#E9E6F7;border-radius:12px;padding:10px 12px;border:2px solid #8C7FD6">
+              <p style="margin:0;color:#534AB7;font-size:12px;display:flex;justify-content:space-between">수면 <b>일별 보기 ›</b></p>
+              <p style="margin:5px 0 0;font-size:21px;font-weight:700;color:#3C3489">6<span style="font-size:12px">시간</span> 49<span style="font-size:12px">분</span></p>
+              <div class="bars-mini">
+                <div style="height:70%"></div><div style="height:80%"></div><div style="height:55%"></div><div style="height:8%;background:#D3D1C7"></div><div style="height:68%"></div><div style="height:92%"></div><div style="height:16%;background:#D3D1C7"></div>
+              </div>
+            </div>
+          </div>
+          <p style="margin:10px 0 0;color:#888780;font-size:11px">건강 앱에서 가져온 참고 수치예요</p>
+          <div style="margin-top:20px;height:70px;border-radius:12px;background:#EDEBE4"></div>
+          <div style="margin-top:12px;height:110px;border-radius:12px;background:#EDEBE4"></div>
+          <div style="margin-top:12px;height:80px;border-radius:12px;background:#EDEBE4"></div>
+        </div>
+      </div>
+      <p class="note">· 수면 카드에 7일 미니 막대 + "일별 보기 ›"<br>· 카드를 누르면 ②가 아래에서 올라와요</p>
+    </div>
+
+    <div class="arrow">➜</div>
+
+    <!-- ② -->
+    <div class="col">
+      <p class="cap"><span>2</span>누르면 올라오는 "이번 주 수면"</p>
+      <div class="phone" style="background:rgba(0,0,0,.38);display:flex;flex-direction:column;justify-content:flex-end">
+        <div style="background:#fff;border-radius:22px 22px 0 0;padding:10px 16px 16px">
+          <div style="width:38px;height:4px;border-radius:2px;background:#D3D1C7;margin:0 auto 12px"></div>
+          <div style="display:flex;justify-content:space-between;align-items:center">
+            <span style="color:#888780;font-size:18px">‹</span>
+            <div style="text-align:center">
+              <p style="margin:0;font-weight:700;font-size:15px">이번 주 수면</p>
+              <p style="margin:2px 0 0;color:#888780;font-size:11px">12.8(월) ~ 12.14(일)</p>
+            </div>
+            <span style="color:#D3D1C7;font-size:18px">›</span>
+          </div>
+          <p id="legend" style="margin:14px 0 0;font-size:11.5px;color:#534AB7;display:flex;align-items:center;gap:6px"></p>
+          <div class="chart" id="chart" style="margin-top:4px"></div>
+          <div id="detail" style="margin-top:12px;background:#EEEDFE;border-radius:12px;padding:10px 12px"></div>
+          <p style="margin:10px 0 0;color:#888780;font-size:11px;line-height:1.5">일어난 날 기준이에요 · 흐린 막대는 짧게 잡혀 부정확할 수 있어요</p>
+        </div>
+      </div>
+      <p class="note">· 요일별 잔 시간 막대 + 점선은 이번 주 평균<br>· 막대를 누르면 잠든·일어난 시각 표시<br>· ‹ › 로 지난주도 볼 수 있어요</p>
+    </div>
+  </div>
+</div>
+<script>
+const D = [["월","8",410,"00:20","07:10"],["화","9",440,"23:50","07:30"],["수","10",310,"01:30","06:40"],["목","11",null],["금","12",395,"00:05","06:40"],["토","13",490,"23:40","07:50"],["일","14",65,"05:10","06:15"]];
+const MIN = 180, mx = 540, H = 135, SEL = 5;
+const ok = D.filter(d => d[2] != null && d[2] >= MIN);
+const avg = Math.round(ok.reduce((s, d) => s + d[2], 0) / ok.length);
+const f = m => Math.floor(m / 60) + "시간" + (m % 60 ? " " + (m % 60) + "분" : "");
+const c = document.getElementById("chart");
+c.innerHTML = '<div style="position:absolute;left:0;right:0;z-index:1;bottom:' + (23 + avg / mx * H) + 'px;border-top:1.5px dashed #3C3489"></div>';
+document.getElementById("legend").innerHTML = '<span style="display:inline-block;width:18px;border-top:1.5px dashed #3C3489"></span>이번 주 평균 ' + f(avg);
+D.forEach((d, i) => {
+  const h = d[2] == null ? 4 : Math.max(6, d[2] / mx * H);
+  const col = d[2] == null ? "#E5E3DC" : d[2] < MIN ? "#CECBF6" : "#8C7FD6";
+  const out = i === SEL ? "outline:2.5px solid #3C3489;outline-offset:1px;" : "";
+  c.insertAdjacentHTML("beforeend", '<div class="bar"><div class="fill" style="height:' + h + 'px;background:' + col + ';' + out + '"></div><span class="lbl"' + (i === SEL ? ' style="color:#3C3489;font-weight:700"' : '') + '>' + d[0] + '</span></div>');
+});
+const d = D[SEL];
+document.getElementById("detail").innerHTML = '<p style="margin:0;color:#534AB7;font-size:12px">12.' + d[1] + '(' + d[0] + ') 아침에 일어남</p><p style="margin:3px 0 0;color:#3C3489;font-size:16px;font-weight:700">' + f(d[2]) + ' <span style="font-size:12px;font-weight:400">· ' + d[3] + ' 잠듦 → ' + d[4] + ' 일어남</span></p>';
+</script>
+</body>
+</html>
