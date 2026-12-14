@@ -11,14 +11,16 @@
  * 동작:
  *  - '참여율' 시트: A~C열(아이디·닉네임·XP)만 덮어쓴다. D열부터 적어 둔 메모는 건드리지 않는다
  *    (단, 순서가 XP 순으로 바뀌므로 줄 옆 메모는 다른 회원 옆으로 밀릴 수 있다).
- *  - '건강 데이터' 시트: 전체를 지우고 다시 쓴다.
- *  - 두 시트 모두 매번 예전 서식을 지우고 같은 글꼴·크기·색·테두리로 다시 칠한다.
+ *  - '건강 데이터' 시트: 전체를 지우고 다시 쓴다. (회원당 한 줄 — 수면은 가장 최근 밤만)
+ *  - '수면 기록' 시트: 전체를 지우고 다시 쓴다. (하룻밤 = 한 줄, 지난 밤 전부. 없으면 자동으로 만든다)
+ *  - 세 시트 모두 매번 예전 서식을 지우고 같은 글꼴·크기·색·테두리로 다시 칠한다.
  *  - 각 시트 A1 셀 메모에 마지막 동기화 시각을 남긴다.
  */
 
 const SYNC_URL = 'https://api.cheddar-care.com/api/sheet-sync';
 const PARTICIPATION_SHEET = '참여율';
 const HEALTH_SHEET = '건강 데이터';
+const SLEEP_LOG_SHEET = '수면 기록';
 const INTERVAL_MINUTES = 10;
 
 function syncCheddar() {
@@ -53,6 +55,14 @@ function syncCheddar() {
     h.clear(); // 값 + 예전 서식까지 지움
     writeTable_(h, data.health);
     h.getRange('A1').setNote('마지막 동기화: ' + data.updated_at);
+
+    // 3) 수면 기록 — 하룻밤 = 한 줄, 지난 밤 전부 (서버가 아직 예전 버전이면 건너뜀)
+    if (data.sleep_log) {
+      const s = getOrCreateSheet_(ss, SLEEP_LOG_SHEET);
+      s.clear();
+      writeTable_(s, data.sleep_log);
+      s.getRange('A1').setNote('마지막 동기화: ' + data.updated_at);
+    }
   } finally {
     lock.releaseLock();
   }
@@ -103,7 +113,9 @@ function writeTable_(sheet, rows) {
 
   // 날짜·시각 문자열을 시트가 멋대로 날짜로 바꿔 모양이 들쭉날쭉해지지 않게 '텍스트'로 고정
   range.setNumberFormats(
-    rows.map((r) => r.map((v) => (typeof v === 'number' ? '#,##0' : '@')))
+    rows.map((r) =>
+      r.map((v) => (typeof v !== 'number' ? '@' : Number.isInteger(v) ? '#,##0' : '#,##0.0'))
+    )
   );
   range.setValues(rows);
 
