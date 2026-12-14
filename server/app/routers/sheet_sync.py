@@ -1,8 +1,9 @@
 """구글시트 '체다 사용자 데이터' 자동 동기화용 읽기 전용 주소.
 
-시트에 붙인 Apps Script(docs/google_sheet_sync.gs)가 10분마다 호출해 두 시트를 덮어쓴다.
+시트에 붙인 Apps Script(docs/google_sheet_sync.gs)가 10분마다 호출해 세 시트를 덮어쓴다.
 - 참여율: 아이디 · 닉네임 · XP (높은 순)
 - 건강 데이터: 걸음·수면 요약 (건강 기록이 있는 회원만, 출처 열은 넣지 않음)
+- 수면 기록: 하룻밤 = 한 줄, 지난 밤 전부 (DB 에 쌓인 것을 매번 통째로 다시 씀)
 
 보안: 관리자 로그인 대신 비밀 토큰(X-Sync-Token)으로 연다. 토큰은 시트 편집자에게 보일 수
 있으므로, 이 주소는 **시트에 이미 보이는 값만** 돌려준다(이메일·채팅·설문 등은 절대 넣지 않는다).
@@ -32,6 +33,28 @@ SLEEP_ODD_LONG_MIN = 720  # 12시간 초과
 PARTICIPATION_HEADER = ["아이디", "닉네임 (카카오아이디)", "XP (참여율 높은 순)"]
 # 건강 기록이 있는 회원이 한 명도 없을 때 시트에 남길 머리글
 _EMPTY_HEALTH_HEADER = ["아이디", "닉네임", "건강 기록 없음"]
+
+SLEEP_LOG_HEADER = [
+    "기상일",
+    "아이디",
+    "닉네임",
+    "수면시간(분)",
+    "수면시간",
+    "잠든 시각",
+    "일어난 시각",
+    "깊은 수면(분)",
+    "얕은 수면(분)",
+    "렘수면(분, 추정)",
+    "수면 중 깬 시간(분)",
+    "수면 중 깬 횟수",
+    "수면 효율(%)",
+    "수면 중 호흡수(회/분)",
+    "수면 중 숨 감지 비율(%)",
+    "수면 무호흡 의심(회)",
+    "수면 저호흡 의심(회)",
+    "업로드 시각",
+]
+
 
 def _check_token(token: str | None) -> None:
     expected = get_settings().sheet_sync_token
@@ -193,8 +216,41 @@ def sheet_sync(
         health_header = [name for name, _ in cols]
         health_rows.append([value for _, value in cols])
 
+    # 수면 기록(누적) — 하룻밤 = 한 줄. '건강 데이터' 시트는 회원당 가장 최근 밤만 보여 주므로
+    # 지난 밤들은 여기서 본다. 기간 제한 없이 전부(기상일 최신순).
+    sleep_log = [SLEEP_LOG_HEADER]
+    for r in db.execute(
+        select(DailySleep).order_by(DailySleep.day.desc(), DailySleep.user_id.asc())
+    ).scalars():
+        u = by_id.get(r.user_id)
+        if u is None:  # 탈퇴 회원
+            continue
+        sleep_log.append(
+            [
+                r.day.isoformat(),
+                u.user_id,
+                u.nickname or "",
+                r.asleep_minutes,
+                _fmt_minutes(r.asleep_minutes),
+                _fmt_dt(r.bed_start),
+                _fmt_dt(r.wake_end),
+                _v(r, "deep_minutes"),
+                _v(r, "light_minutes"),
+                _v(r, "rem_minutes"),
+                _v(r, "awake_minutes"),
+                _v(r, "awakenings"),
+                _v(r, "sleep_efficiency"),
+                _v(r, "breathing_rate"),
+                _v(r, "breathing_detected_pct"),
+                _v(r, "apnea_count"),
+                _v(r, "hypopnea_count"),
+                _fmt_dt(r.updated_at),
+            ]
+        )
+
     return {
         "updated_at": datetime.now(KST).strftime("%Y-%m-%d %H:%M"),
         "participation": participation,
         "health": [health_header or _EMPTY_HEALTH_HEADER] + health_rows,
+        "sleep_log": sleep_log,
     }
