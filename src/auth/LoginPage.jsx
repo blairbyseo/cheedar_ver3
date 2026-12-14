@@ -31,6 +31,22 @@ function LoginPage() {
   const [inviteMessage, setInviteMessage] = useState("");
   const [noticeText, setNoticeText] = useState("");
 
+  // 앱 카카오 로그인은 보통 이 화면이 열린 채로 돌아온다. 그때 딥링크 핸들러가
+  // navigate("/login", { state: { needsInviteCode } }) 를 해도 같은 화면이라 다시
+  // 만들어지지 않아 위 useState 초기값이 안 바뀐다 → 초대코드 화면이 안 뜨고 로그인
+  // 화면에 멈췄다(2026-12-14 신고). 이동할 때마다 바뀌는 location.key 로 다시 읽는다.
+  // (effect 대신 렌더 중에 바뀐 것을 알아채는 React 권장 방식)
+  const [seenLocationKey, setSeenLocationKey] = useState(location.key);
+  if (location.key !== seenLocationKey) {
+    setSeenLocationKey(location.key);
+    if (location.state?.needsInviteCode === true) {
+      setInviteFor("kakao");
+      setInviteMessage(location.state.inviteMessage || "");
+      setNoticeText("");
+      setNeedsInvite(true);
+    }
+  }
+
   // 이미 로그인된 상태로 /login 에 들어오면 메인으로 보냄
   if (user) return <Navigate to="/" replace />;
 
