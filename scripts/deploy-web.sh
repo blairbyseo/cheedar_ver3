@@ -28,7 +28,19 @@ set -euo pipefail
 BUCKET="cheddar-frontend"          # 실서비스 버킷 (cheddar-0519 는 쓰지 않는 구버킷)
 DISTRIBUTION_ID="E1IEVWG4XAD4IZ"
 DOMAIN="https://cheddar-care.com"
-export AWS_PROFILE="${AWS_PROFILE:-cheddar}"   # 기본 자격증명은 다른 프로젝트용이라 프로파일 지정 필수
+EXPECTED_ACCOUNT="716643471145"    # Cheddar AWS 계정 — 다른 계정이면 배포 중단
+
+# 프로파일: AWS_PROFILE 을 직접 주면 그것, 아니면 'cheddar' 프로파일이 있으면 그것,
+# 없으면 default. PC 마다 프로파일 이름이 달라서(어떤 PC 는 default 가 Cheddar 계정)
+# 이름을 하나로 못박으면 0단계에서 실패하고, 그러면 sync 를 손으로 치게 되어
+# 아래 2) 의 content-type 이 깨진다(2026-12-13 실제 사고). 대신 계정 ID 로 확인한다.
+if [ -z "${AWS_PROFILE:-}" ]; then
+  if aws configure list-profiles 2>/dev/null | tr -d '\r' | grep -qx cheddar; then
+    export AWS_PROFILE=cheddar
+  else
+    export AWS_PROFILE=default
+  fi
+fi
 
 # 확장자가 없어 S3 가 종류를 못 알아보는 파일들: "경로|content-type"
 EXTENSIONLESS=(
@@ -56,8 +68,11 @@ fail() { printf "  \033[31m✗ %s\033[0m\n" "$1"; exit 1; }
 
 # ── 0. 자격증명 확인 ─────────────────────────────────────────────────────
 step "AWS 자격증명 확인 (프로파일: $AWS_PROFILE)"
-aws sts get-caller-identity >/dev/null 2>&1 || fail "AWS 자격증명 실패. AWS_PROFILE 을 확인하세요."
-ok "$(aws sts get-caller-identity --query Arn --output text)"
+ACCOUNT="$(aws sts get-caller-identity --query Account --output text 2>/dev/null | tr -d '\r')" \
+  || fail "AWS 자격증명 실패. AWS_PROFILE 을 확인하세요."
+[ "$ACCOUNT" = "$EXPECTED_ACCOUNT" ] \
+  || fail "프로파일 $AWS_PROFILE 은 계정 $ACCOUNT 입니다 (Cheddar 는 $EXPECTED_ACCOUNT). AWS_PROFILE=<Cheddar 프로파일> 로 다시 실행하세요."
+ok "$(aws sts get-caller-identity --query Arn --output text | tr -d '\r')"
 
 # ── 1. 웹 모드로 빌드 ────────────────────────────────────────────────────
 step "웹 모드로 빌드 (vite build — 앱용 --mode app 아님)"
