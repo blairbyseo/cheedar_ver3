@@ -21,6 +21,9 @@ import { useAuth } from "./AuthContext";
 export const KAKAO_APP_REDIRECT =
   "https://cheddar-care.com/oauth/kakao/app-callback";
 
+// 같은 인가코드가 두 번 들어와도 한 번만 교환한다(1회용이라 두 번째는 어차피 실패).
+const handledCodes = new Set();
+
 export function isNativeApp() {
   return Capacitor.isNativePlatform();
 }
@@ -51,8 +54,16 @@ export function KakaoDeepLinkHandler() {
       if (!url || !url.includes("/oauth/kakao/app-callback")) return;
       try {
         const code = new URL(url).searchParams.get("code");
-        await Browser.close().catch(() => {});
-        if (!code) return;
+        // 안드로이드에선 닫지 않는다: App Link 로 앱(singleTask)이 앞에 오면서 브라우저
+        // 화면은 이미 정리된다. 여기서 Browser.close() 를 부르면 @capacitor/browser 가
+        // '닫기'용 BrowserControllerActivity 를 새로 띄우는데, 그 onCreate 가 남아 있던
+        // 열기 리스너를 실행해 카카오 동의창을 다시 연다 → kauth 가 3번 지나가고 매번
+        // 새 인가코드로 로그인 요청이 갔다(2026-12-14 A15 재현). iOS 는 닫아야 한다.
+        if (Capacitor.getPlatform() === "ios") {
+          await Browser.close().catch(() => {});
+        }
+        if (!code || handledCodes.has(code)) return;
+        handledCodes.add(code);
         await login(code, KAKAO_APP_REDIRECT); // AuthContext 의 카카오 교환 재사용
         navigate("/", { replace: true });
       } catch (err) {
