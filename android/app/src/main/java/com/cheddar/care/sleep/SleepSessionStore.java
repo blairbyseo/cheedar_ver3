@@ -26,7 +26,8 @@ import org.json.JSONObject;
  * - 30초 판정 기록: filesDir/sleep/&lt;sessionId&gt;.log — 한 줄씩 덧붙이고 매번 닫는다.
  *   앱이 갑자기 꺼져도 그때까지의 기록은 남는다. 소리는 들어 있지 않다.
  *   무호흡·저호흡 의심 사건도 같은 파일에 "E,가운데시각ms,종류,길이ms" 줄로 덧붙인다(2026-11-27).
- *   밝기·움직임 센서 값도 같은 파일에 "S,칸끝시각ms,…" 줄로 덧붙인다(2026-11-30, SensorEpoch — 기록 전용).
+ *   밝기·움직임 센서 값도 같은 파일에 "S,칸끝시각ms,…" 줄로 덧붙인다(2026-11-30, SensorEpoch).
+ *   엎어 둔 폰을 집은 순간의 밝기는 "P,집은시각ms,3초최대밝기" 줄(2026-12-06, PickupLight).
  * - 측정이 끝나면 바로 요약(NightSummary)을 만들어 '보낼 결과' 목록에 넣고 기록 파일은 지운다.
  *   서버에 보내고 나면 markUploaded 로 목록에서 뺀다.
  *
@@ -41,6 +42,11 @@ public final class SleepSessionStore {
     private static final String K_EPOCHS = "epoch_count";
     private static final String K_PENDING = "pending";
     private static final int MAX_PENDING = 14;
+    private static final String K_API_BASE = "api_base";
+    /** 아침 잠금 해제 때 먼저 보낸 결과의 표시("세션|잔 분|일어난 시각") — 같은 결과를 또 보내지 않으려고. */
+    private static final String K_PROVISIONAL = "provisional_mark";
+    /** '보낼 결과' 한 줄에 붙는 표시 — 서비스가 이미 서버로 보냈다(SleepUploader). 화면이 확인하면 지운다. */
+    static final String F_SENT = "sent";
 
     /** 측정이 끝났을 때(정상·끊김 모두) 알림. result 는 5분 연속 잠이 없으면 null. */
     public interface FinishListener {
@@ -127,7 +133,7 @@ public final class SleepSessionStore {
         }
     }
 
-    /** 30초 칸의 밝기·움직임 센서 값 한 줄 저장(기록 전용). 값이 하나도 없으면 적지 않는다. */
+    /** 30초 칸의 밝기·움직임 센서 값 한 줄 저장. 값이 하나도 없으면 적지 않는다. */
     synchronized void appendSensor(long epochEndMs, SensorEpoch.Reading reading) {
         String id = prefs.getString(K_SESSION, null);
         if (id == null || reading == null || reading.isEmpty()) return;
@@ -136,6 +142,49 @@ public final class SleepSessionStore {
         } catch (IOException ex) {
             Log.e(TAG, "센서 값 저장 실패", ex);
         }
+    }
+
+    /** 엎어 둔 폰을 집은 순간 한 줄 저장 — 집은 시각과 그 뒤 3초 동안의 최대 밝기. */
+    synchronized void appendPickup(long timeMs, int maxLux) {
+        String id = prefs.getString(K_SESSION, null);
+        if (id == null || timeMs < prefs.getLong(K_STARTED, 0L)) return;
+        try (FileOutputStream out = new FileOutputStream(logFile(id), true)) {
+            out.write(("P," + timeMs + "," + maxLux + "\n").getBytes(StandardCharsets.UTF_8));
+        } catch (IOException ex) {
+            Log.e(TAG, "집은 순간 저장 실패", ex);
+        }
+    }
+
+    /** 기록 파일로 그 밤 결과를 만들어 '보낼 결과'에 넣는다(같은 측정의 앞선 결과는 바꾼다). 잠이 없으면 null. */
+    private NightSummary.Result summarize(String id, boolean interrupted) {
+        File log = logFile(id);
+        List<Epoch> epochs = readEpochs(log);
+        Map<Long, SensorEpoch.Reading> sensors = readSensors(log);
+        List<long[]> pickups = readPickups(log);
+        NightSummary.Result result = NightSummary.compute(id, epochs, readEvents(log), sensors, pickups, interrupted, ZoneId.systemDefault());
+        if (result != null) addPending(result, SensorEpoch.seriesJson(epochs, sensors, pickups));
+        return result;
+    }
+
+    /**
+     * 아침 잠금 해제 때: 측정은 오전 11시까지 계속하되, 지금까지의 기록으로 결과를 먼저 만들어 보낸다.
+     * 앞서 만든 결과와 잔 시간·일어난 시각이 같으면 아무것도 하지 않는다(아침에 잠금을 풀 때마다 불린다).
+     */
+    void publishProvisional() {
+        synchronized (this) {
+            String id = prefs.getString(K_SESSION, null);
+            if (id == null) return;
+            List<Epoch> epochs = readEpochs(logFile(id));
+            NightSummary.Result r = NightSummary.compute(id, epochs, readEvents(logFile(id)), readSensors(logFile(id)),
+                readPickups(logFile(id)), false, ZoneId.systemDefault());
+            if (r == null) return;
+            String mark = id + "|" + r.asleepMinutes + "|" + r.wakeEndMs;
+            if (mark.equals(prefs.getString(K_PROVISIONAL, null))) return;
+            summarize(id, false);
+            prefs.edit().putString(K_PROVISIONAL, mark).commit();
+            Log.i(TAG, "아침 잠금 해제 — 지금까지의 결과 " + r.asleepMinutes + "분을 먼저 보냄");
+        }
+        SleepUploader.uploadAsync(context, true);
     }
 
     /**
@@ -148,11 +197,10 @@ public final class SleepSessionStore {
             String id = prefs.getString(K_SESSION, null);
             if (id == null) return null;
             File log = logFile(id);
-            List<Epoch> epochs = readEpochs(log);
-            result = NightSummary.compute(id, epochs, readEvents(log), !normal, ZoneId.systemDefault());
-            if (result != null) addPending(result, SensorEpoch.seriesJson(epochs, readSensors(log)));
+            result = summarize(id, !normal);
+            // 최종 결과가 '잠 없음'이면 아침에 먼저 보낸 결과가 있어도 그대로 남는다
             if (log.exists() && !log.delete()) Log.w(TAG, "기록 파일 삭제 실패: " + log);
-            SharedPreferences.Editor ed = prefs.edit().remove(K_SESSION).remove(K_STARTED).remove(K_EPOCHS);
+            SharedPreferences.Editor ed = prefs.edit().remove(K_SESSION).remove(K_STARTED).remove(K_EPOCHS).remove(K_PROVISIONAL);
             // 잰 시간이 짧거나 잠든 구간을 못 찾아 결과가 없으면 시각을 남긴다 — 홈 카드가 이유를 한 줄로 알린다
             if (result != null) ed.remove(K_LAST_EMPTY);
             else ed.putLong(K_LAST_EMPTY, System.currentTimeMillis());
@@ -162,6 +210,8 @@ public final class SleepSessionStore {
         }
         FinishListener l = listener;
         if (l != null) l.onFinished(result, normal);
+        // 앱을 열지 않아도 서버로 보낸다. 실패하면 남겨 두고 다음 기회(잠금 해제·앱 열기)에 보낸다
+        if (result != null) SleepUploader.uploadAsync(context, true);
         return result;
     }
 
@@ -222,7 +272,33 @@ public final class SleepSessionStore {
             JSONObject o = all.optJSONObject(i);
             if (o != null && !sessionIds.contains(o.optString("sessionId"))) kept.put(o);
         }
-        prefs.edit().putString(K_PENDING, kept.toString()).apply();
+        prefs.edit().putString(K_PENDING, kept.toString()).commit();
+    }
+
+    /** 서비스가 서버로 보낸 결과에 '보냄' 표시. 목록에는 남겨 둔다 — 화면이 홈 카드에 쓰고 나서 지운다. */
+    synchronized void markSent(Set<String> sessionIds) {
+        JSONArray all = pendingNights();
+        for (int i = 0; i < all.length(); i++) {
+            JSONObject o = all.optJSONObject(i);
+            if (o == null || !sessionIds.contains(o.optString("sessionId"))) continue;
+            try {
+                o.put(F_SENT, true);
+            } catch (JSONException ignored) {
+                // boolean 이라 나지 않는다
+            }
+        }
+        prefs.edit().putString(K_PENDING, all.toString()).commit();
+    }
+
+    /** 서버 주소(예: https://api.cheddar-care.com). 화면이 앱을 열 때 알려 준다. 모르면 null. */
+    public synchronized String apiBase() {
+        return prefs.getString(K_API_BASE, null);
+    }
+
+    public synchronized void setApiBase(String base) {
+        if (base == null || !(base.startsWith("https://") || base.startsWith("http://"))) return;
+        while (base.endsWith("/")) base = base.substring(0, base.length() - 1);
+        if (!base.equals(prefs.getString(K_API_BASE, null))) prefs.edit().putString(K_API_BASE, base).apply();
     }
 
     public static JSONObject toJson(NightSummary.Result r) {
@@ -254,7 +330,13 @@ public final class SleepSessionStore {
 
     /** sensorSeries: 그 밤의 30초 칸별 밝기·움직임 묶음(SensorEpoch.seriesJson). 없으면 null. */
     private void addPending(NightSummary.Result r, String sensorSeries) {
-        JSONArray all = pendingNights();
+        JSONArray all = new JSONArray();
+        JSONArray old = pendingNights();
+        for (int i = 0; i < old.length(); i++) {
+            JSONObject o = old.optJSONObject(i);
+            // 같은 측정의 앞선 결과(아침에 먼저 만든 것)는 새 결과로 바꾼다 — '보냄' 표시도 없어져 다시 보낸다
+            if (o != null && !r.sessionId.equals(o.optString("sessionId"))) all.put(o);
+        }
         JSONObject night = toJson(r);
         if (sensorSeries != null) {
             try {
@@ -297,6 +379,28 @@ public final class SleepSessionStore {
             }
         } catch (IOException ex) {
             Log.e(TAG, "사건 읽기 실패", ex);
+        }
+        return out;
+    }
+
+    /** 집은 순간 줄("P,집은시각ms,최대밝기") → {집은시각ms, 최대밝기}. */
+    private static List<long[]> readPickups(File log) {
+        List<long[]> out = new ArrayList<>();
+        if (!log.exists()) return out;
+        try (BufferedReader r = new BufferedReader(new FileReader(log))) {
+            String line;
+            while ((line = r.readLine()) != null) {
+                if (!line.startsWith("P,")) continue;
+                String[] p = line.trim().split(",");
+                if (p.length != 3) continue;
+                try {
+                    out.add(new long[] {Long.parseLong(p[1]), Long.parseLong(p[2])});
+                } catch (NumberFormatException ignored) {
+                    // 앱이 쓰다 꺼진 마지막 줄
+                }
+            }
+        } catch (IOException ex) {
+            Log.e(TAG, "집은 순간 읽기 실패", ex);
         }
         return out;
     }

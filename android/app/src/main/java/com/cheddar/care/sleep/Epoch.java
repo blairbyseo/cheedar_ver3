@@ -3,6 +3,7 @@ package com.cheddar.care.sleep;
 /**
  * 30초 한 칸의 판정 기록. 소리 자체는 들어 있지 않다 — 숫자 요약과 판정만.
  * 기록 파일 한 줄: "끝난시각ms,판정,평균크기,크기분산,말소리비율,숨주기초,숨간격변동"
+ * 집은 순간 밝기 줄("P,…")도 같은 파일에 있다(SleepSessionStore).
  * (2026-11-27 전 버전은 숨주기 없이 5개, 2026-12-01 전은 숨간격변동 없이 6개 — 그대로 읽는다.)
  */
 public final class Epoch {
@@ -56,9 +57,9 @@ public final class Epoch {
         return endMs + "," + phase + "," + meanRms + "," + rmsVariance + "," + externalAudioFraction + "," + breathPeriodS + "," + breathPeriodCv;
     }
 
-    /** 파일 한 줄 → Epoch. 깨진 줄(앱이 쓰다 꺼진 마지막 줄 등)·사건 줄("E,…")·센서 줄("S,…")은 null. */
+    /** 파일 한 줄 → Epoch. 깨진 줄(앱이 쓰다 꺼진 마지막 줄 등)·사건 줄("E,…")·센서 줄("S,…")·집은 순간 줄("P,…")은 null. */
     public static Epoch fromLine(String line) {
-        if (line == null || line.startsWith("E,") || line.startsWith("S,")) return null;
+        if (line == null || line.startsWith("E,") || line.startsWith("S,") || line.startsWith("P,")) return null;
         String[] p = line.trim().split(",");
         if (p.length < 5 || p.length > 7) return null;
         try {

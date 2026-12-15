@@ -82,7 +82,30 @@ def clean_sensor_series(v: object) -> dict | None:
             elif not isinstance(x, int) or isinstance(x, bool) or not lo <= x <= hi:
                 return None
         out[key] = arr
+    pick = _clean_pickups(v.get("pick"))
+    if pick:
+        out["pick"] = pick
     return out
+
+
+SENSOR_SERIES_MAX_PICKUPS = 200
+
+
+def _clean_pickups(v: object) -> list[list[int]] | None:
+    """엎어 둔 폰을 집은 순간들 [[첫 칸부터 몇 초 뒤, 집은 뒤 3초 최대 밝기], …] (앱 2026-12-06+, 선택).
+
+    형식이 다르면 이 항목만 버린다 — 나머지 센서 묶음은 그대로 저장한다.
+    """
+    if not isinstance(v, list) or not 0 < len(v) <= SENSOR_SERIES_MAX_PICKUPS:
+        return None
+    for p in v:
+        if not isinstance(p, list) or len(p) != 2:
+            return None
+        if any(not isinstance(x, int) or isinstance(x, bool) for x in p):
+            return None
+        if not -60 <= p[0] <= 86_400 or not 0 <= p[1] <= 100_000:
+            return None
+    return v
 
 
 class SleepNightIn(BaseModel):
@@ -170,6 +193,26 @@ class HealthStatusOut(BaseModel):
     updated_at: datetime | None = None
     sleep_latest_day: DateType | None = None
     sleep_latest_minutes: int | None = None
+
+
+class SleepWeekDayOut(BaseModel):
+    """주간 리포트 '이번 주 수면' 시트의 하루(일어난 날 기준). 기록 없으면 asleep_minutes=None."""
+
+    day: DateType
+    asleep_minutes: int | None = None
+    bed_start: datetime | None = None
+    wake_end: datetime | None = None
+    # False 면 너무 짧게 잡힌 밤 — 평균에서 빠지고 화면에선 흐리게('부정확할 수 있음')
+    counted: bool = False
+
+
+class SleepWeekOut(BaseModel):
+    """GET /api/health/sleep/week — 월~일 7칸 + 그 주 밤 평균(주간 리포트 카드와 같은 계산)."""
+
+    start: DateType
+    end: DateType
+    avg_minutes: int | None = None
+    days: list[SleepWeekDayOut]
 
 
 class HealthGreetingOut(BaseModel):

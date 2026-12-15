@@ -1,0 +1,186 @@
+/* 주간 리포트 '이번 주 수면' 시트 — 동기 점검 시트(.mot-*)와 같은 바닥 시트 모양 */
+.sws-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background: rgba(20, 22, 24, 0.38);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+}
+
+.sws-sheet {
+  width: 100%;
+  max-width: 460px;
+  max-height: 90vh;
+  overflow-y: auto;
+  background: var(--card-white);
+  border-radius: 22px 22px 0 0;
+  padding: 10px 18px calc(16px + env(safe-area-inset-bottom));
+  box-sizing: border-box;
+  animation: sws-up 0.22s ease-out;
+}
+
+@keyframes sws-up {
+  from { transform: translateY(40px); opacity: 0.6; }
+  to { transform: translateY(0); opacity: 1; }
+}
+
+.sws-grip {
+  width: 38px;
+  height: 4px;
+  border-radius: 2px;
+  background: #D3D1C7;
+  margin: 0 auto 12px;
+}
+
+.sws-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.sws-nav {
+  width: 36px;
+  height: 36px;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  font-size: 22px;
+  line-height: 1;
+  color: var(--text-sub);
+  cursor: pointer;
+}
+.sws-nav:disabled { color: #D3D1C7; cursor: default; }
+
+.sws-title-wrap { text-align: center; min-width: 0; }
+.sws-title { margin: 0; font-size: 16px; font-weight: 800; color: var(--text-main); }
+.sws-range { margin: 2px 0 0; font-size: 12px; color: var(--text-muted); }
+
+.sws-state { margin: 28px 0; text-align: center; font-size: 13px; color: var(--text-sub); }
+
+.sws-legend {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 14px 0 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: #534AB7;
+}
+.sws-legend-line { width: 18px; border-top: 1.5px dashed #3C3489; }
+
+.sws-chart {
+  --sws-label: 22px;
+  position: relative;
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+  height: 190px;
+  margin-top: 6px;
+  transition: opacity 0.15s;
+}
+.sws-chart.is-loading { opacity: 0.45; }
+
+.sws-avg {
+  position: absolute;
+  left: 0;
+  right: 0;
+  z-index: 1;
+  border-top: 1.5px dashed #3C3489;
+  pointer-events: none;
+}
+
+.sws-col {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 0;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+}
+
+.sws-bar-area {
+  flex: 1;
+  width: 100%;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+}
+
+.sws-bar {
+  display: block;
+  width: 100%;
+  max-width: 30px;
+  border-radius: 7px 7px 2px 2px;
+  background: #8C7FD6;
+  transition: height 0.2s ease-out;
+}
+.sws-bar.is-short { background: #CECBF6; }
+.sws-bar.is-empty { background: #E5E3DC; }
+.sws-col.is-picked .sws-bar { outline: 2.5px solid #3C3489; outline-offset: 1px; }
+
+.sws-day {
+  height: var(--sws-label);
+  line-height: var(--sws-label);
+  font-size: 12px;
+  color: var(--text-sub);
+}
+.sws-col.is-picked .sws-day { color: #3C3489; font-weight: 800; }
+
+.sws-detail {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: #EEEDFE;
+}
+.sws-detail-date { margin: 0; font-size: 12px; color: #534AB7; }
+.sws-detail-main { margin: 3px 0 0; font-size: 16px; font-weight: 800; color: #3C3489; }
+.sws-detail-time { font-size: 12px; font-weight: 500; }
+
+.sws-foot { margin: 10px 0 0; font-size: 11px; line-height: 1.5; color: var(--text-muted); }
+
+/* 주간 리포트 걸음수·수면 카드 — 목업대로 왼쪽 정렬, 수면은 누를 수 있게 + 7일 미니 막대 */
+.report-health-grid .report-nutri-item {
+  text-align: left;
+  padding: 12px 14px;
+}
+.report-nutri-item.sleep.is-tappable {
+  display: block;
+  width: 100%;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  border: 2px solid #8C7FD6;
+}
+.report-nutri-item.sleep .report-nutri-label { color: #534AB7; }
+.report-nutri-item.sleep .report-nutri-value { color: #3C3489; }
+.report-sleep-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 6px;
+}
+.report-sleep-more {
+  font-size: 11px;
+  font-weight: 800;
+  color: #534AB7;
+  white-space: nowrap;
+}
+.report-sleep-mini {
+  display: flex;
+  align-items: flex-end;
+  gap: 3px;
+  height: 24px;
+  margin-top: 8px;
+}
+.report-sleep-mini span {
+  flex: 1;
+  border-radius: 2px;
+  background: #AFA9EC;
+}
+.report-sleep-mini span.is-off { background: #D3D1C7; }

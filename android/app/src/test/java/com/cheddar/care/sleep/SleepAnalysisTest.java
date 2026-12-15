@@ -154,7 +154,7 @@ public class SleepAnalysisTest {
     }
 
     @Test
-    public void summary_shortBreakIsSummed_longBreakKeepsLongest() {
+    public void summary_shortBreakIsSummed_longBreakSumsBundlesOverTwoHours() {
         // 잠 90분 → 깸 59분 → 잠 90분: 1시간 안쪽으로 끊겼으니 합산 180분
         List<Epoch> merged = new ArrayList<>();
         long t = add(merged, 0, Epoch.DEEP, 90);
@@ -165,20 +165,29 @@ public class SleepAnalysisTest {
         assertEquals(180, m.asleepMinutes);
         assertEquals(0L, m.bedStartMs);
 
-        // 잠 150분 → 깸 60분 → 잠 300분 → 깸 70분 → 잠 130분: 가장 긴 300분만
+        // 잠 150분 → 깸 60분 → 잠 300분 → 깸 70분 → 잠 130분: 2시간 이상인 묶음은 모두 합친다(2026-12-06)
         List<Epoch> split = new ArrayList<>();
         t = add(split, 0, Epoch.DEEP, 150);
         t = add(split, t, Epoch.AWAKE, 60);
-        long secondStart = t;
         t = add(split, t, Epoch.DEEP, 300);
-        long secondEnd = t;
         t = add(split, t, Epoch.AWAKE, 70);
-        add(split, t, Epoch.DEEP, 130);
+        long end = add(split, t, Epoch.DEEP, 130);
         NightSummary.Result s = NightSummary.compute("s", split, false, SEOUL);
         assertNotNull(s);
-        assertEquals(300, s.asleepMinutes);
-        assertEquals(secondStart, s.bedStartMs);
-        assertEquals(secondEnd, s.wakeEndMs);
+        assertEquals(580, s.asleepMinutes);
+        assertEquals(0L, s.bedStartMs);
+        assertEquals(end, s.wakeEndMs);
+        assertEquals("묶음 사이 시간은 깬 시간", 130, s.awakeMinutes);
+
+        // 잠 300분 → 깸 70분 → 잠 100분: 2시간이 안 되는 묶음은 버리고 가장 긴 것만
+        List<Epoch> tail = new ArrayList<>();
+        t = add(tail, 0, Epoch.DEEP, 300);
+        long firstEnd = t;
+        t = add(tail, t, Epoch.AWAKE, 70);
+        add(tail, t, Epoch.DEEP, 100);
+        NightSummary.Result tl = NightSummary.compute("s", tail, false, SEOUL);
+        assertEquals(300, tl.asleepMinutes);
+        assertEquals(firstEnd, tl.wakeEndMs);
 
         // 잠 100분 → 깸 60분 → 잠 100분: 따로 보면 둘 다 2시간 미만 → 기록 없음
         List<Epoch> none = new ArrayList<>();

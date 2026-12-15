@@ -55,8 +55,13 @@ def _rows(db: Session, user_id: int, start: DateType, end: DateType) -> dict[Dat
 
 
 def _avg(values: list[int]) -> int | None:
-    nights = [v for v in values if v >= _MIN_NIGHT_MINUTES]
+    nights = [v for v in values if is_counted_night(v)]
     return round(sum(nights) / len(nights)) if nights else None
+
+
+def is_counted_night(minutes: int) -> bool:
+    """평균에 넣는 '밤잠'인지 — 너무 짧으면 조각/낮잠(또는 측정 오류)으로 본다."""
+    return minutes >= _MIN_NIGHT_MINUTES
 
 
 def weekly_avg_sleep_minutes(db: Session, user_id: int, monday: DateType) -> int | None:

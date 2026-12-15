@@ -114,8 +114,9 @@ def analyze_image(
 
     public_url: str | None = None
     abs_path: Path | None = None
+    screening: dict = {}
     if file is not None:
-        saved_path, public_url = save_meal_image(file, source=source)
+        saved_path, public_url, screening = save_meal_image(file, source=source)
         abs_path = Path(saved_path)
     saved = time.perf_counter()
 
@@ -133,6 +134,11 @@ def analyze_image(
         save_ms=round((saved - started) * 1000),
         ai_ms=round((analyzed - saved) * 1000),
         total_ms=round((time.perf_counter() - started) * 1000),
+        # 사진 판정 기록 — 막지는 않고 남기기만 한다(사진이 없으면 모두 None).
+        photo_source=(source.strip()[:16] or None) if file is not None else None,
+        photo_check=screening.get("check"),
+        photo_has_capture_time=screening.get("has_capture_time"),
+        photo_has_camera_maker=screening.get("has_camera_maker"),
     )
     return AIAnalysisResult(
         analysis_id=str(uuid.uuid4()),

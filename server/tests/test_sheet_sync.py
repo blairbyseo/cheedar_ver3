@@ -127,6 +127,43 @@ def test_returns_two_sheets(ctx):
     assert all(len(r) == len(header) for r in rows)
 
 
+def test_sleep_log_has_one_row_per_night(ctx):
+    data = ctx.get("/api/sheet-sync", headers={"X-Sync-Token": TOKEN}).json()
+
+    header, *rows = data["sleep_log"]
+    assert all(len(r) == len(header) for r in rows)
+    assert "수면 출처" not in header
+    nights = [dict(zip(header, r)) for r in rows]
+    # 지난 밤도 남는다 — 기상일 최신순
+    assert [(n["기상일"], n["아이디"]) for n in nights] == [
+        ("2026-11-27", "alice"),
+        ("2026-11-26", "alice"),
+    ]
+    assert nights[0]["수면시간(분)"] == 420
+    assert nights[0]["잠든 시각"] == "2026-11-26 23:30"
+    assert nights[0]["수면 중 호흡수(회/분)"] == 14.5
+    assert nights[1]["수면시간"] == "2시간 0분"
+    assert nights[1]["깊은 수면(분)"] == ""  # 추가 지표 없는 밤은 빈칸
+
+
+def test_sleep_log_keeps_nights_older_than_180_days_and_skips_deleted(ctx):
+    s = app.dependency_overrides[get_db]()
+    alice = s.query(User).filter_by(user_id="alice").one()
+    gone = s.query(User).filter_by(user_id="deleted#3").one()
+    s.add_all(
+        [
+            DailySleep(user_id=alice.id, day=date(2025, 12, 1), asleep_minutes=400, source="phone_mic"),
+            DailySleep(user_id=gone.id, day=date(2026, 11, 27), asleep_minutes=300, source="phone_mic"),
+        ]
+    )
+    s.commit()
+
+    data = ctx.get("/api/sheet-sync", headers={"X-Sync-Token": TOKEN}).json()
+    rows = data["sleep_log"][1:]
+    assert [r[0] for r in rows] == ["2026-11-27", "2026-11-26", "2025-12-01"]
+    assert {r[1] for r in rows} == {"alice"}
+
+
 def test_admin_links_requires_admin_and_returns_url(monkeypatch):
     from app.core.deps import get_current_admin
 

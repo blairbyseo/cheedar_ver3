@@ -11,20 +11,19 @@ import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 
 /**
  * 밤새 쌓인 30초 기록 → 결과 3가지(잔 시간, 잠든 시각, 일어난 시각).
  *
  * 1. 다듬기: 각 칸을 앞뒤 2칸 포함 5칸의 중앙값으로 (양 끝 2칸은 그대로)        — DeltaSleep
- * 2. '잠 칸' = 깸이 아니고, TV·대화 소리가 절반을 넘지 않는 칸                    — DeltaSleep
- * 2-1. 화면이 한 번도 안 켜지고 이어진 구간마다 잠 칸을 모아, 2시간이 안 되면 그 구간은 잠이 아니다
- *      (2026-12-01 사용자 결정 — 전엔 1시간)
- *      (폰을 잠깐 내려놓은 시간·아침 알람 뒤 조용한 방을 거른다)                 — 2026-11-25 사용자 결정
- * 3. 묶음: 잠 칸 사이가 1시간 미만으로 끊기면 한 묶음(합산), 1시간 이상 끊기면 다른 묶음.
- *    묶음이 여럿이면 잔 시간이 가장 긴 묶음 하나만 쓴다                           — 2026-11-25 사용자 결정
- * 4. 잠든 시각 = 그 묶음에서 잠 칸이 10칸(5분) 연속되는 첫 구간의 시작            — Cheddar 제안
- * 5. 일어난 시각 = 그 묶음의 마지막 잠 칸의 끝                                    — Cheddar 제안
- * 6. 잔 분 = 4~5 사이 잠 칸 수 × 30초 (중간에 깬 칸은 빠진다)                     — DeltaSleep + 범위
+ * 2. 어느 칸이 잠인지: SleepRules (화면 → 폰 움직임 → 밝기 → 소리 순서, 2026-12-06 사용자 결정)
+ *    - 화면이 안 켜지고 이어진 구간의 잠이 2시간이 안 되면 그 구간은 잠이 아니다(2026-12-01)
+ * 3. 묶음: 잠 칸 사이가 1시간 이상 끊기면 다른 묶음. 2시간 이상인 묶음은 모두 합친다
+ *    (없으면 가장 긴 것 하나 — 2026-12-06, 전엔 가장 긴 묶음 하나만)
+ * 4. 잠든 시각 = 첫 묶음에서 잠 칸이 10칸(5분) 연속되는 첫 구간의 시작            — Cheddar 제안
+ * 5. 일어난 시각 = 마지막 묶음의 마지막 잠 칸의 끝                                — Cheddar 제안
+ * 6. 잔 분 = 묶음들의 잠 칸 수 × 30초 (중간에 깬 칸·묶음 사이 시간은 빠진다)       — DeltaSleep + 범위
  * 7. day = 일어난 시각의 기기 날짜 (Health Connect 수면 코드와 같은 기준)
  * 잔 시간이 2시간 미만이면 null — 결과를 만들지 않는다(2026-11-25 사용자 결정).
  *
@@ -121,68 +120,29 @@ public final class NightSummary {
         return compute(sessionId, epochs, java.util.Collections.emptyList(), interrupted, zone);
     }
 
-    /** events: 각 원소 {가운데 시각ms, 종류(0 무호흡·1 저호흡)}. */
+    /** events: 각 원소 {가운데 시각ms, 종류(0 무호흡·1 저호흡)}. 센서 값 없이(화면·소리·길이 규칙만). */
     public static Result compute(String sessionId, List<Epoch> epochs, List<long[]> events, boolean interrupted, ZoneId zone) {
+        return compute(sessionId, epochs, events, Collections.emptyMap(), Collections.emptyList(), interrupted, zone);
+    }
+
+    /**
+     * readings: 칸 끝시각 → 밝기·움직임 값. pickups: {집은 시각ms, 집은 뒤 3초 최대 밝기}.
+     * 어느 칸이 잠인지는 SleepRules 가 정하고(화면 → 움직임 → 밝기 → 소리 순서), 여기서는 결과 숫자를 만든다.
+     */
+    static Result compute(String sessionId, List<Epoch> epochs, List<long[]> events,
+                          Map<Long, SensorEpoch.Reading> readings, List<long[]> pickups, boolean interrupted, ZoneId zone) {
         int n = epochs.size();
         if (n == 0) return null;
 
-        int[] raw = new int[n];
-        for (int i = 0; i < n; i++) raw[i] = epochs.get(i).phase;
-        int[] phases = smooth(raw);
-
-        boolean[] asleep = new boolean[n];
-        for (int i = 0; i < n; i++) {
-            asleep[i] = phases[i] != Epoch.AWAKE && epochs.get(i).externalAudioFraction <= EXTERNAL_AUDIO_MAX;
-        }
-
-        // 화면이 계속 꺼져 있던 한 구간 안의 잠 칸이 모두 합쳐 2시간이 안 되면 잠으로 치지 않는다
-        int stretchFrom = -1;
-        for (int i = 0; i <= n; i++) {
-            boolean boundary = i == n || epochs.get(i).isScreenOnFill()
-                || (i > 0 && epochs.get(i).endMs - epochs.get(i - 1).endMs > STRETCH_BREAK_MS);
-            if (boundary && stretchFrom >= 0) {
-                int sleep = 0;
-                for (int k = stretchFrom; k < i; k++) if (asleep[k]) sleep++;
-                if (sleep * EPOCH_SECONDS / 60 < MIN_STRETCH_SLEEP_MINUTES) {
-                    for (int k = stretchFrom; k < i; k++) asleep[k] = false;
-                }
-                stretchFrom = -1;
-            }
-            if (i < n && !epochs.get(i).isScreenOnFill() && stretchFrom < 0) stretchFrom = i;
-        }
-
-        // 잠 칸을 '묶음'으로 나눈다 — 잠 칸 사이가 1시간 이상 비면 다른 묶음
-        int bestOnset = -1;
-        int bestWake = -1;
-        int bestSleep = 0;
-        int from = -1;
-        int last = -1;
-        for (int i = 0; i <= n; i++) {
-            boolean end = i == n;
-            if (!end && !asleep[i]) continue;
-            boolean split = !end && last >= 0
-                && (epochs.get(i).endMs - EPOCH_SECONDS * 1000L) - epochs.get(last).endMs >= SPLIT_GAP_MS;
-            if ((end || split) && from >= 0) {
-                int onset = onsetIn(asleep, from, last);
-                if (onset >= 0) {
-                    int sleep = 0;
-                    for (int k = onset; k <= last; k++) if (asleep[k]) sleep++;
-                    if (sleep > bestSleep) {
-                        bestSleep = sleep;
-                        bestOnset = onset;
-                        bestWake = last;
-                    }
-                }
-                from = -1;
-            }
-            if (end) break;
-            if (from < 0) from = i;
-            last = i;
-        }
-        if (bestOnset < 0) return null;
-
+        SleepRules.Verdict verdict = SleepRules.judge(epochs, readings, pickups, zone);
+        if (verdict.bundles.isEmpty()) return null;
+        int[] phases = verdict.phases;
+        boolean[] asleep = verdict.asleep;
+        // 2시간 이상인 묶음이 여럿이면 모두 합친다 — 잠든 시각은 첫 묶음, 일어난 시각은 마지막 묶음
+        int bestOnset = verdict.bundles.get(0)[0];
+        int bestWake = verdict.bundles.get(verdict.bundles.size() - 1)[1];
+        int bestSleep = verdict.sleepEpochs();
         int minutes = bestSleep * EPOCH_SECONDS / 60;
-        if (minutes < MIN_SLEEP_MINUTES) return null;
 
         long bedStart = epochs.get(bestOnset).endMs - EPOCH_SECONDS * 1000L;
         long wakeEnd = epochs.get(bestWake).endMs;
@@ -267,15 +227,5 @@ public final class NightSummary {
         }
         if (ans < 0) return -1;
         return epochs.get(ans).endMs - EPOCH_SECONDS * 1000L < t ? ans : -1;
-    }
-
-    /** [from, to] 안에서 잠 칸이 10칸(5분) 연속되는 첫 구간의 시작. 없으면 -1. */
-    private static int onsetIn(boolean[] asleep, int from, int to) {
-        int run = 0;
-        for (int i = from; i <= to; i++) {
-            run = asleep[i] ? run + 1 : 0;
-            if (run >= ONSET_RUN) return i - ONSET_RUN + 1;
-        }
-        return -1;
     }
 }

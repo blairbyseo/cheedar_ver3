@@ -53,6 +53,10 @@ class Settings(BaseSettings):
     # 사진 출처(source)를 안 보내는 예전 앱의 식단 사진도 '직접 찍은 사진인지' 검사할지.
     # 켜면 예전 앱에서 촬영 정보 없는 사진이 모두 막힌다 — 예전 앱이 거의 사라진 뒤에 켠다.
     meal_photo_check_unknown_source: bool = False
+    # 직접 찍은 사진이 아니면(스크린샷·받은 사진) 식단 사진을 막을지.
+    # 2026-12-04 사용자 결정: 임시로 막지 않고 판정 결과만 meal_analysis_logs 에 남긴다.
+    # 다시 막으려면 True (.env 의 MEAL_PHOTO_BLOCK_NOT_OWN=true) — 앱은 서버의 422 를 그대로 안내한다.
+    meal_photo_block_not_own: bool = False
 
     # --- Exercise ----------------------------------------------------------
     # 운동 소모 칼로리 계산(MET×체중×시간)용 기본 체중(kg). 회원가입 때 체중을
@@ -107,14 +111,14 @@ class Settings(BaseSettings):
 
     # --- OpenAI ------------------------------------------------------------
     openai_api_key: str | None = None
-    openai_model: str = "gpt-5-mini"
+    openai_model: str = "gpt-5.4-mini"
 
     # 식단 사진 분석용 vision 모델. 기본은 openai_model 과 동일 계열.
     #   openai_vision_model          : 1차 분석 모델(사진 인식).
     #   openai_flagship_vision_model : 1차가 음식을 0개 인식했을 때 1회 재시도할
     #                                  상위 모델. 비우면 재시도하지 않는다.
     openai_vision_model: str = "gpt-6-luna"
-    openai_flagship_vision_model: str = "gpt-5"
+    openai_flagship_vision_model: str = "gpt-5.4"
 
     # When true, /api/meals/analyze returns a fixed mock instead of calling OpenAI.
     ai_mock_mode: bool = False

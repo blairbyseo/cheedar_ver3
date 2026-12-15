@@ -10,7 +10,8 @@
  *    달성률을 계산해 보여준다. (운동 데이터는 백엔드에 없어 제외)
  *  - 랭킹 화면과 같은 onBack 패턴 — 자체 뒤로가기로 홈으로 돌아간다.
  */
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import SleepWeekSheet from "../sleep/SleepWeekSheet";
 
 // 요일별 기록 원형의 채움 기준이 되는 주요 3끼
 const MAIN_MEALS = ["breakfast", "lunch", "dinner"];
@@ -57,15 +58,36 @@ function formatSleep(minutes) {
   return `${m}분`;
 }
 
+// 수면 카드 안의 7일 미니 막대 — 들쭉날쭉한 게 한눈에 보이고, 누를 수 있는 카드라는 신호.
+function SleepMiniBars({ days }) {
+  const max = Math.max(540, ...days.map((d) => d.asleep_minutes ?? 0));
+  return (
+    <div className="report-sleep-mini" aria-hidden="true">
+      {days.map((d) => {
+        const v = d.asleep_minutes;
+        const off = v == null || !d.counted;
+        return (
+          <span
+            key={d.day}
+            className={off ? "is-off" : ""}
+            style={{ height: `${v == null ? 8 : Math.max(8, Math.round((v / max) * 100))}%` }}
+          />
+        );
+      })}
+    </div>
+  );
+}
+
 // 걸음수·수면 — 앱에서 건강 데이터를 연동한 사용자만 값이 온다(아니면 null).
 // 포인트·평가와 무관한 '정보 표현'이라 숫자만 보여주고 목표·비교 문구는 두지 않는다.
-function WeeklyHealth({ week }) {
+function WeeklyHealth({ week, sleepDays, onOpenSleep }) {
   const hasSteps = week?.avg_steps != null;
   const hasSleep = week?.avg_sleep_minutes != null;
   if (!hasSteps && !hasSleep) return null;
   return (
     <section className="report-section">
       <h2 className="report-section-title">걸음수 · 수면</h2>
+      {/* 목업(docs/mockups/weekly_sleep_daily.html)대로 두 카드 모두 왼쪽 정렬 */}
       <div className="report-nutri-grid report-health-grid">
         {hasSteps && (
           <div className="report-nutri-item steps">
@@ -75,20 +97,29 @@ function WeeklyHealth({ week }) {
           </div>
         )}
         {hasSleep && (
-          <div className="report-nutri-item sleep">
-            <p className="report-nutri-label">수면</p>
+          <button
+            type="button"
+            className="report-nutri-item sleep is-tappable"
+            onClick={onOpenSleep}
+            aria-label="요일별 수면 시간 보기"
+          >
+            <p className="report-nutri-label report-sleep-head">
+              <span>수면</span>
+              <span className="report-sleep-more">일별 보기 ›</span>
+            </p>
             <p className="report-nutri-value">
               {Math.floor(week.avg_sleep_minutes / 60)}
               <span className="report-nutri-sub">시간</span>
               {week.avg_sleep_minutes % 60 > 0 && (
                 <>
+                  {" "}
                   {week.avg_sleep_minutes % 60}
                   <span className="report-nutri-sub">분</span>
                 </>
               )}
             </p>
-            <p className="report-nutri-unit">(밤 평균)</p>
-          </div>
+            {sleepDays && <SleepMiniBars days={sleepDays} />}
+          </button>
         )}
       </div>
       <p className="report-section-footer">건강 앱에서 가져온 참고 수치예요</p>
@@ -187,7 +218,7 @@ function CompareScroller({ children }) {
   );
 }
 
-function WeeklyCompare({ weeks, state }) {
+function WeeklyCompare({ weeks, state, onPickSleepWeek }) {
   if (state === "error") return null;
 
   const maxSnack = Math.max(0, ...weeks.map((w) => w.snack_count));
@@ -199,10 +230,22 @@ function WeeklyCompare({ weeks, state }) {
   const maxSleep = Math.max(0, ...sleepWeeks.map((w) => w.avg_sleep_minutes));
 
   // 한 주에 막대 여러 개(series) 를 나란히 그린다. fmt 는 값 라벨 표기(기본 숫자), null 은 '-'.
-  const chart = (series, max, unit, fmt = (v) => v.toLocaleString()) => (
+  // onPick 을 주면 주(막대 묶음)를 누를 수 있다 — 수면은 그 주의 요일별 시트를 연다.
+  const chart = (series, max, unit, fmt = (v) => v.toLocaleString(), onPick = null) => (
     <CompareScroller>
       {weeks.map((w) => (
-        <div className={`cmp-group${w.weeks_ago === 0 ? " is-current" : ""}`} key={w.week_start}>
+        <div
+          className={`cmp-group${w.weeks_ago === 0 ? " is-current" : ""}${onPick ? " is-tappable" : ""}`}
+          key={w.week_start}
+          {...(onPick
+            ? {
+                role: "button",
+                tabIndex: 0,
+                onClick: () => onPick(w),
+                onKeyDown: (e) => { if (e.key === "Enter" || e.key === " ") onPick(w); },
+              }
+            : {})}
+        >
           <div className="cmp-bars">
             {series.map(({ key, cls }) => {
               const v = w[key];
@@ -261,8 +304,14 @@ function WeeklyCompare({ weeks, state }) {
 
           {sleepWeeks.length > 0 && (
             <>
-              <p className="cmp-subtitle">밤 평균 수면</p>
-              {chart([{ key: "avg_sleep_minutes", cls: "sleep" }], maxSleep, "", formatSleep)}
+              <p className="cmp-subtitle">밤 평균 수면 <span className="cmp-hint">· 막대를 누르면 요일별로 볼 수 있어요</span></p>
+              {chart(
+                [{ key: "avg_sleep_minutes", cls: "sleep" }],
+                maxSleep,
+                "",
+                formatSleep,
+                (w) => onPickSleepWeek?.(w.week_start)
+              )}
             </>
           )}
 
@@ -303,6 +352,22 @@ function WeeklyReport({ onBack }) {
     return () => { cancelled = true; };
   }, []);
   const thisWeek = weeks.find((w) => w.weeks_ago === 0);
+
+  // 이번 주 요일별 수면(카드 미니 막대용) + 열려 있는 수면 시트의 주(월요일, null 이면 닫힘)
+  const [sleepDays, setSleepDays] = useState(null);
+  const [sleepSheetWeek, setSleepSheetWeek] = useState(null);
+  // 시트가 Esc·뒤로가기 리스너를 매 렌더 다시 달지 않게 고정된 함수로 넘긴다
+  const closeSleepSheet = useCallback(() => setSleepSheetWeek(null), []);
+  const hasThisWeekSleep = thisWeek?.avg_sleep_minutes != null;
+  useEffect(() => {
+    if (!hasThisWeekSleep) return undefined;
+    let cancelled = false;
+    fetch("/api/health/sleep/week", { credentials: "include", cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => { if (!cancelled && data) setSleepDays(data.days); })
+      .catch(() => {}); // 미니 막대는 없어도 카드·시트는 동작한다
+    return () => { cancelled = true; };
+  }, [hasThisWeekSleep]);
 
   const dates = thisWeekDates();
   const rangeStart = dates[0];
@@ -553,7 +618,11 @@ function WeeklyReport({ onBack }) {
           )}
 
           {/* 걸음수·수면 — 앱에서 건강 데이터를 연동한 사용자만 보인다 */}
-          <WeeklyHealth week={thisWeek} />
+          <WeeklyHealth
+            week={thisWeek}
+            sleepDays={sleepDays}
+            onOpenSleep={() => setSleepSheetWeek(thisWeek.week_start)}
+          />
 
           {/* 아무 기록도 없을 때 안내 */}
           {recordedDays === 0 && exercise.days === 0 && (
@@ -562,8 +631,12 @@ function WeeklyReport({ onBack }) {
             </p>
           )}
 
-          <WeeklyCompare weeks={weeks} state={weeksState} />
+          <WeeklyCompare weeks={weeks} state={weeksState} onPickSleepWeek={setSleepSheetWeek} />
         </>
+      )}
+
+      {sleepSheetWeek && (
+        <SleepWeekSheet weekStart={sleepSheetWeek} onClose={closeSleepSheet} />
       )}
     </div>
   );

@@ -1,0 +1,406 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>수면 소리 판정 정리 — DeltaSleep 원본과 Cheddar</title>
+<style>
+  :root {
+    --bg: #f6f5f1;
+    --card: #ffffff;
+    --ink: #1d1f24;
+    --sub: #5d6470;
+    --line: #e3e1da;
+    --awake: #d9822b;
+    --rem: #8a5cd6;
+    --deep: #2f5fb8;
+    --light: #3a9d8f;
+    --ok: #23805a;
+    --ok-bg: #e3f3ea;
+    --no: #a2463a;
+    --no-bg: #f8e6e2;
+    --mid: #8a6a12;
+    --mid-bg: #fbf0d0;
+    --warn-bg: #fdf3dc;
+    --warn-line: #e6c56a;
+    --track: #eceae3;
+    --code-bg: #f0eee8;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #15171b;
+      --card: #1e2127;
+      --ink: #eceef2;
+      --sub: #a0a7b4;
+      --line: #30343c;
+      --awake: #f0a24e;
+      --rem: #b392f0;
+      --deep: #6f9cf0;
+      --light: #5cc4b4;
+      --ok: #6fd3a3;
+      --ok-bg: #1d3329;
+      --no: #f09a8c;
+      --no-bg: #3a2320;
+      --mid: #f0cf73;
+      --mid-bg: #352c12;
+      --warn-bg: #332b17;
+      --warn-line: #7d6a2c;
+      --track: #2a2e35;
+      --code-bg: #2a2e35;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font-family: "Pretendard", "Malgun Gothic", "Apple SD Gothic Neo", system-ui, sans-serif;
+    font-size: 16px;
+    line-height: 1.7;
+    word-break: keep-all;
+    overflow-wrap: anywhere;
+  }
+  main { max-width: 920px; margin: 0 auto; padding: 48px 20px 80px; }
+  header { margin-bottom: 36px; }
+  .eyebrow { font-size: 13px; letter-spacing: .08em; color: var(--sub); font-weight: 600; }
+  h1 { font-size: 30px; line-height: 1.3; margin: 6px 0 10px; letter-spacing: -.01em; }
+  .lead { color: var(--sub); margin: 0; max-width: 64ch; }
+  h2 { font-size: 21px; margin: 52px 0 6px; letter-spacing: -.01em; }
+  h2 .num { color: var(--sub); font-weight: 500; margin-right: 8px; font-variant-numeric: tabular-nums; }
+  .h2sub { color: var(--sub); margin: 0 0 18px; font-size: 15px; }
+  h3 { font-size: 16px; margin: 0 0 6px; }
+  p { margin: 0 0 12px; }
+  code {
+    font-family: "Cascadia Code", Consolas, monospace;
+    font-size: .88em; background: var(--code-bg);
+    padding: 1px 6px; border-radius: 5px;
+  }
+  .card {
+    background: var(--card); border: 1px solid var(--line);
+    border-radius: 14px; padding: 20px 22px;
+  }
+  .grid3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+  .grid2 { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; }
+  @media (max-width: 700px) { .grid3, .grid2 { grid-template-columns: 1fr; } }
+  .answer .q { font-size: 14px; color: var(--sub); margin-bottom: 4px; }
+  .answer .a { font-size: 18px; font-weight: 700; line-height: 1.4; margin-bottom: 6px; }
+  .answer .d { font-size: 14px; color: var(--sub); margin: 0; }
+
+  .tag {
+    display: inline-block; font-size: 12px; font-weight: 700;
+    padding: 2px 9px; border-radius: 999px; white-space: nowrap; vertical-align: middle;
+  }
+  .tag.ok { background: var(--ok-bg); color: var(--ok); }
+  .tag.no { background: var(--no-bg); color: var(--no); }
+  .tag.mid { background: var(--mid-bg); color: var(--mid); }
+
+  /* 판정 순서 */
+  .flow { display: grid; gap: 0; }
+  .step {
+    display: grid; grid-template-columns: 34px 1fr auto; gap: 14px; align-items: center;
+    background: var(--card); border: 1px solid var(--line); border-radius: 14px;
+    padding: 16px 18px; border-left: 5px solid var(--c);
+  }
+  .step .n {
+    width: 30px; height: 30px; border-radius: 50%; background: var(--c); color: #fff;
+    display: grid; place-items: center; font-weight: 700; font-size: 14px;
+  }
+  .step .cond { font-size: 15px; }
+  .step .cond small { display: block; color: var(--sub); font-size: 13px; margin-top: 2px; }
+  .step .res { text-align: right; min-width: 96px; }
+  .step .res b { display: block; color: var(--c); font-size: 17px; }
+  .else { color: var(--sub); font-size: 13px; padding: 5px 0 5px 34px; }
+  @media (max-width: 600px) {
+    .step { grid-template-columns: 34px 1fr; }
+    .step .res { grid-column: 2; text-align: left; }
+  }
+
+  /* 막대 그림 */
+  .chart { margin-top: 6px; }
+  .row { display: grid; grid-template-columns: 96px 1fr 84px; gap: 12px; align-items: center; margin: 10px 0; font-size: 14px; }
+  .track { position: relative; height: 22px; background: var(--track); border-radius: 6px; }
+  .bar { position: absolute; top: 3px; bottom: 3px; border-radius: 4px; min-width: 8px; }
+  .thr { position: absolute; top: -8px; bottom: -8px; width: 0; border-left: 2px dashed var(--ink); }
+  .val { color: var(--sub); font-variant-numeric: tabular-nums; }
+  .axis { display: grid; grid-template-columns: 96px 1fr 84px; gap: 12px; font-size: 12px; color: var(--sub); }
+  .axis .ticks { position: relative; height: 18px; }
+  .axis .ticks span { position: absolute; transform: translateX(-50%); }
+  .axis .ticks span.t { font-weight: 700; color: var(--ink); }
+  .cap { font-size: 13px; color: var(--sub); margin: 10px 0 0; }
+
+  /* 단계 비율 막대 (실측) */
+  .stack { display: flex; height: 22px; border-radius: 6px; overflow: hidden; background: var(--track); }
+  .stack span { display: block; height: 100%; }
+  .srow { display: grid; grid-template-columns: 88px 1fr 128px; gap: 12px; align-items: center; margin: 9px 0; font-size: 14px; }
+  .legend { display: flex; flex-wrap: wrap; gap: 14px; font-size: 13px; color: var(--sub); margin-top: 8px; }
+  .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; vertical-align: baseline; }
+  @media (max-width: 600px) { .srow { grid-template-columns: 70px 1fr; } .srow .val { grid-column: 2; } }
+
+  table { width: 100%; border-collapse: collapse; font-size: 15px; }
+  th, td { text-align: left; padding: 11px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { font-size: 13px; color: var(--sub); font-weight: 600; }
+  tr:last-child td { border-bottom: 0; }
+  .tablewrap { overflow-x: auto; padding: 6px 10px; }
+  td.c { white-space: nowrap; }
+  td.n { font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+  ol.calc { margin: 0; padding-left: 22px; }
+  ol.calc li { margin-bottom: 8px; }
+  ol.calc li:last-child { margin-bottom: 0; }
+
+  .warn { background: var(--warn-bg); border: 1px solid var(--warn-line); border-radius: 14px; padding: 18px 22px; }
+  .warn ul { margin: 0; padding-left: 20px; }
+  .warn li { margin-bottom: 8px; }
+  .warn li:last-child { margin-bottom: 0; }
+
+  footer { margin-top: 48px; padding-top: 18px; border-top: 1px solid var(--line); font-size: 13px; color: var(--sub); }
+</style>
+</head>
+<body>
+<main>
+
+<header>
+  <div class="eyebrow">CHEDDAR · 수면 측정</div>
+  <h1>소리로 잠을 어떻게 판정하나</h1>
+  <p class="lead">오픈소스 DeltaSleep 원본의 계산식과, Cheddar 앱에 옮긴 부분, 그리고 실제 측정 결과를 정리했습니다. 2026-12-02 기준 소스와 실측값을 직접 확인한 내용입니다. 11/25판에서 숨소리 추적·렘·무호흡(11/27), 밝기·움직임 센서 기록(12/1)이 추가됐습니다.</p>
+</header>
+
+<section class="grid3">
+  <div class="card answer">
+    <div class="q">렘수면 산출식이 있나?</div>
+    <div class="a">원본에 있음<br>Cheddar도 추정으로 계산</div>
+    <p class="d">11/27부터 계산합니다. 원작자가 "검증 안 된 후보 규칙"이라고 적어 둔 값이라 관리자 화면과 시트에만 보입니다.</p>
+  </div>
+  <div class="card answer">
+    <div class="q">대화·TV 소리를 가려내나?</div>
+    <div class="a">가려냄<br>Cheddar에 들어 있음</div>
+    <p class="d">소리 크기가 음절처럼 잘게 출렁이는지를 봅니다. 내용은 알아듣지 못합니다.</p>
+  </div>
+  <div class="card answer">
+    <div class="q">숨소리를 가려내나?</div>
+    <div class="a">가려냄<br>Cheddar에도 들어 있음</div>
+    <p class="d">2~8초 주기로 반복되는지를 봅니다. 실측에서 잠 칸의 86~95%에서 숨 주기가 잡혔습니다.</p>
+  </div>
+</section>
+
+<h2><span class="num">1</span>30초 한 칸의 판정 순서</h2>
+<p class="h2sub">밤새 소리를 30초씩 잘라, 칸마다 위에서부터 차례로 조건을 봅니다. 먼저 맞는 조건에서 끝납니다. (<code>EpochClassifier.java</code>)</p>
+
+<div class="flow">
+  <div class="step" style="--c: var(--awake)">
+    <div class="n">1</div>
+    <div class="cond">마이크가 완전히 무음(0) &nbsp;또는&nbsp; 평균 소리 크기 &gt; 0.04 &nbsp;또는&nbsp; 크기 분산 &gt; 0.001
+      <small>마이크를 못 쓰거나, 시끄럽거나, 소리 크기가 많이 들쭉날쭉하면 (뒤척임)</small></div>
+    <div class="res"><b>깸</b><span class="tag ok">Cheddar 포함</span></div>
+  </div>
+  <div class="else">아니면 ↓</div>
+  <div class="step" style="--c: var(--rem)">
+    <div class="n">2</div>
+    <div class="cond">숨소리 있음 + 움직임 점수 &lt; 0.5 + 호흡 불규칙도 &gt; 0.25 + 말소리 비율 &lt; 0.5
+      <small>몸은 거의 안 움직이는데 숨은 불규칙하고, TV·대화 소리가 아닐 때</small></div>
+    <div class="res"><b>렘 (추정)</b><span class="tag ok">11/27 추가</span></div>
+  </div>
+  <div class="else">아니면 ↓</div>
+  <div class="step" style="--c: var(--deep)">
+    <div class="n">3</div>
+    <div class="cond">평균 소리 크기 &lt; 0.005
+      <small>아주 조용하면</small></div>
+    <div class="res"><b>깊은 잠</b><span class="tag ok">Cheddar 포함</span></div>
+  </div>
+  <div class="else">아니면 ↓</div>
+  <div class="step" style="--c: var(--light)">
+    <div class="n">4</div>
+    <div class="cond">나머지 전부</div>
+    <div class="res"><b>얕은 잠</b><span class="tag ok">Cheddar 포함</span></div>
+  </div>
+</div>
+
+<div class="card" style="margin-top:14px">
+  <h3>렘 조건에 쓰이는 값</h3>
+  <table>
+    <tr><td class="c"><b>움직임 점수</b></td><td>크기 분산 ÷ 0.001. 1.0이면 "깸 경계만큼 뒤척임"이라는 뜻입니다.</td></tr>
+    <tr><td class="c"><b>호흡 불규칙도</b></td><td>30초 안 숨 간격(봉우리 사이)의 표준편차 ÷ 평균. 고른 숨은 0에 가깝습니다.</td></tr>
+    <tr><td class="c"><b>숨소리 있음</b></td><td>30초 중 절반 이상에서 숨 리듬이 잡히거나, 숨 간격이 3개 이상 검출될 때.</td></tr>
+  </table>
+  <p class="cap">⚠️ 실측에서 조용한 방의 소리 크기는 0.0002~0.0007(갤럭시 A15)로, 깊은 잠 기준 0.005보다 10배 가까이 작습니다. 그래서 조용히 누워 있으면 거의 모든 칸이 "깊은 잠"이 됩니다. 7번 참고.</p>
+</div>
+
+<h2><span class="num">2</span>말소리(TV·대화) 판별</h2>
+<p class="h2sub">0.01초 조각마다 두 조건을 모두 넘어야 말소리로 봅니다. Cheddar에 들어 있습니다. (<code>SpeechDetector.java</code>)</p>
+
+<div class="grid2">
+  <div class="card">
+    <h3>조건 ① 말소리 대역 비율 &gt; 0.35</h3>
+    <p>전체 소리 중 300~3,000Hz가 차지하는 비율입니다.</p>
+    <div class="chart">
+      <div class="row"><span>숨소리</span><div class="track"><div class="bar" style="left:0;width:71.7%;background:var(--light)"></div><div class="thr" style="left:58.3%"></div></div><span class="val">0.43</span></div>
+      <div class="row"><span>말소리</span><div class="track"><div class="bar" style="left:0;width:66.7%;background:var(--awake)"></div><div class="thr" style="left:58.3%"></div></div><span class="val">0.40</span></div>
+      <div class="row"><span>코골이</span><div class="track"><div class="bar" style="left:0;width:63.3%;background:var(--deep)"></div><div class="thr" style="left:58.3%"></div></div><span class="val">0.38</span></div>
+      <div class="row"><span>방 소음</span><div class="track"><div class="bar" style="left:0;width:56.7%;background:var(--sub)"></div><div class="thr" style="left:58.3%"></div></div><span class="val">0.34</span></div>
+      <div class="axis"><span></span><div class="ticks"><span style="left:0">0</span><span class="t" style="left:58.3%">기준 0.35</span><span style="left:100%">0.6</span></div><span></span></div>
+    </div>
+    <p class="cap">숨소리도 기준을 넘습니다. 이 조건만으로는 구분이 안 됩니다.</p>
+  </div>
+  <div class="card">
+    <h3>조건 ② 음절 출렁임 지수 &gt; 0.30</h3>
+    <p>최근 5초 동안 소리 크기가 얼마나 잘게 오르내리는지입니다.</p>
+    <div class="chart">
+      <div class="row"><span>숨소리</span><div class="track"><div class="bar" style="left:14.3%;width:4.3%;background:var(--light)"></div><div class="thr" style="left:42.9%"></div></div><span class="val">0.10~0.13</span></div>
+      <div class="row"><span>코골이</span><div class="track"><div class="bar" style="left:25.1%;width:1.2%;background:var(--deep)"></div><div class="thr" style="left:42.9%"></div></div><span class="val">0.18</span></div>
+      <div class="row"><span>말소리</span><div class="track"><div class="bar" style="left:70%;width:15.7%;background:var(--awake)"></div><div class="thr" style="left:42.9%"></div></div><span class="val">0.49~0.60</span></div>
+      <div class="axis"><span></span><div class="ticks"><span style="left:0">0</span><span class="t" style="left:42.9%">기준 0.30</span><span style="left:100%">0.7</span></div><span></span></div>
+    </div>
+    <p class="cap">말은 음절마다 빠르게 출렁이고 숨은 느리게 오르내립니다. 실제 구분은 이 조건이 합니다.</p>
+  </div>
+</div>
+<p class="cap">막대의 숫자는 원작자가 합성한 밤 소리에서 잰 값입니다. 30초 중 말소리 조각이 절반을 넘으면 그 칸은 "잠"으로 세지 않습니다.</p>
+
+<h2><span class="num">3</span>숨소리 추적 · 무호흡</h2>
+<p class="h2sub">11/27에 원본에서 옮겼습니다. (<code>BreathingTracker.java</code>)</p>
+<div class="grid3">
+  <div class="card">
+    <h3>숨 리듬 → 호흡수</h3>
+    <ol class="calc">
+      <li>100~2,000Hz(숨소리 대역) 크기를 0.05초마다 모읍니다.</li>
+      <li>최근 <b>45초</b>에서 <b>2~8초 주기</b>(분당 7.5~30회) 반복을 찾습니다.</li>
+      <li>반복 정도가 <b>0.30</b>을 넘으면 "숨 쉬는 중", 그 주기가 숨 주기입니다.</li>
+    </ol>
+  </div>
+  <div class="card">
+    <h3>숨 간격 → 불규칙도</h3>
+    <ol class="calc">
+      <li>크기의 봉우리(숨 한 번)를 찾습니다. 봉우리 사이 최소 1.5초.</li>
+      <li>30초 안의 숨 간격으로 표준편차 ÷ 평균을 구합니다.</li>
+      <li>이 값이 렘 판정(1번의 2단계)에 쓰입니다.</li>
+    </ol>
+  </div>
+  <div class="card">
+    <h3>무호흡 · 저호흡 의심</h3>
+    <ol class="calc">
+      <li>숨소리가 최근 30초 중앙값의 <b>70% 아래</b>로 <b>10초 이상</b> 줄었다가 돌아오면 사건입니다(최대 120초).</li>
+      <li>줄어든 정도 <b>50% 초과</b> = 무호흡, <b>30~50%</b> = 저호흡.</li>
+      <li>사건 뒤 5초는 새 사건을 보지 않습니다.</li>
+    </ol>
+  </div>
+</div>
+<p class="cap">원본과 다른 점: 숨이 돌아올 때의 "헐떡임" 판정(FFT 필요)은 옮기지 않았습니다. 원본에서도 사건 수는 바꾸지 않고 신뢰도만 올리는 값입니다.</p>
+
+<h2><span class="num">4</span>밝기 · 움직임 센서 (기록만)</h2>
+<p class="h2sub">12/1에 추가했습니다. 마이크로 재는 동안에만 켜지고, <b>판정에는 쓰지 않습니다.</b> (<code>SensorEpoch.java</code>)</p>
+<div class="card tablewrap">
+  <table>
+    <tr><th>값</th><th>계산 (30초마다)</th><th>의미</th></tr>
+    <tr><td class="c"><b>lux</b></td><td>조도센서 평균</td><td>방 밝기. 폰이 엎어져 있으면 밝아도 0에 가까움</td></tr>
+    <tr><td class="c"><b>move</b></td><td>√(d²의 평균) × 1000, d = 0.2초 간격 가속도 차이</td><td>30초 전체의 흔들림 (mm/s²)</td></tr>
+    <tr><td class="c"><b>peak</b></td><td>d의 최댓값 × 1000</td><td>가장 크게 움직인 한 순간</td></tr>
+    <tr><td class="c"><b>face</b></td><td>z 평균 ÷ 9.8 × 100</td><td>+100 화면 위 · 0 세움 · −100 엎어짐</td></tr>
+  </table>
+</div>
+<p class="cap">이 값들과 칸별 소리 숫자(크기·분산·말소리 비율·숨 주기·불규칙도)를 하룻밤 묶음(<code>sensor_series</code> v2)으로 서버에 올립니다. 소리 자체는 들어 있지 않습니다. 워치가 기록한 수면 단계(Health Connect)도 따로 저장해 관리자 화면에서 비교합니다.</p>
+
+<h2><span class="num">5</span>원본과 Cheddar 비교</h2>
+<p class="h2sub">무엇을 옮기고 무엇을 뺐는지입니다.</p>
+<div class="card tablewrap">
+  <table>
+    <tr><th>기능</th><th>DeltaSleep 원본</th><th>Cheddar</th></tr>
+    <tr><td>깸 / 얕은 잠 / 깊은 잠 판정</td><td><span class="tag ok">있음</span></td><td><span class="tag ok">있음</span></td></tr>
+    <tr><td>말소리(TV·대화) 판별</td><td><span class="tag ok">있음</span></td><td><span class="tag ok">있음</span></td></tr>
+    <tr><td>판정 다듬기 (앞뒤 2칸 포함 5칸 중앙값)</td><td><span class="tag ok">있음</span></td><td><span class="tag ok">있음</span></td></tr>
+    <tr><td>렘수면 추정</td><td><span class="tag ok">있음</span> 검증 안 된 후보</td><td><span class="tag ok">있음</span> 11/27, 잠든 뒤 60분 기준</td></tr>
+    <tr><td>숨소리 검출 · 호흡수</td><td><span class="tag ok">있음</span></td><td><span class="tag ok">있음</span> 11/27</td></tr>
+    <tr><td>무호흡 · 저호흡 감지</td><td><span class="tag ok">있음</span></td><td><span class="tag mid">일부</span> 헐떡임 판정 제외</td></tr>
+    <tr><td>코골이 대역(20~300Hz) 계산</td><td><span class="tag ok">있음</span></td><td><span class="tag no">없음</span></td></tr>
+    <tr><td>잠든 시각 · 일어난 시각 계산</td><td>가져오지 않음</td><td><span class="tag ok">있음</span> 새로 만듦</td></tr>
+    <tr><td>밝기 · 움직임 센서</td><td>없음</td><td><span class="tag mid">기록만</span> 12/1</td></tr>
+  </table>
+</div>
+
+<h2><span class="num">6</span>Cheddar의 최종 결과</h2>
+<p class="h2sub">아침에 서버로 올라가는 값은 기본 3가지와 추가 지표 10가지입니다. (<code>NightSummary.java</code>)</p>
+<div class="grid2">
+  <div class="card">
+    <h3>기본: 잔 시간 · 잠든 시각 · 일어난 시각</h3>
+    <ol class="calc">
+      <li><b>다듬기</b>: 각 칸을 앞뒤 2칸 포함 5칸의 중앙값으로 바꿉니다.</li>
+      <li><b>잠 칸</b>: 깸이 아니고, 말소리 비율이 절반 이하인 칸입니다.</li>
+      <li><b>화면 꺼진 구간</b>: 화면이 한 번도 안 켜진 구간의 잠 칸이 합쳐 <b>2시간</b> 미만이면 잠이 아닙니다(12/1, 전엔 1시간).</li>
+      <li><b>묶음</b>: 잠 칸 사이가 1시간 이상 끊기면 다른 묶음. 잔 시간이 가장 긴 묶음 하나만 씁니다.</li>
+      <li><b>잠든 시각</b>: 그 묶음에서 잠 칸이 10칸(5분) 연속되는 첫 구간의 시작.</li>
+      <li><b>일어난 시각</b>: 그 묶음의 마지막 잠 칸의 끝.</li>
+      <li><b>잔 시간</b>: 그 사이 잠 칸 수 × 30초. <b>2시간 미만이면 결과를 만들지 않습니다.</b></li>
+    </ol>
+  </div>
+  <div class="card">
+    <h3>추가 지표 (11/27, 관리자·시트에만 표시)</h3>
+    <ol class="calc">
+      <li><b>깊은·얕은·렘 분</b>: 잠 칸을 단계별로 셉니다. 잠든 뒤 60분 안의 렘과 2분 미만의 짧은 렘은 다른 단계로 바꿉니다.</li>
+      <li><b>깬 시간·횟수</b>: 잠든~일어난 사이 잠 아닌 칸 수. 1분 이상 이어지면 1회.</li>
+      <li><b>수면 효율</b>: 잔 시간 ÷ (일어난 시각 − 잠든 시각).</li>
+      <li><b>호흡수</b>: 숨 주기가 잡힌 잠 칸의 (60 ÷ 숨 주기) 중앙값.</li>
+      <li><b>숨 감지 비율</b>: 잠 칸 중 숨 주기가 잡힌 비율. 낮으면 호흡수·무호흡·렘을 믿기 어렵습니다.</li>
+      <li><b>무호흡·저호흡 의심</b>: 가운데 시각이 잠 칸에 들어가는 사건만 셉니다.</li>
+    </ol>
+  </div>
+</div>
+
+<h2><span class="num">7</span>실제 측정 결과</h2>
+<p class="h2sub">11/28~11/30 아침, 4명 × 가장 최근 한 밤(구글 시트 기준). 낮 테스트가 섞인 테스트 계정 기록은 뺐습니다.</p>
+<div class="card">
+  <h3>잔 시간 중 단계 비율</h3>
+  <div class="srow"><span>원</span><div class="stack"><span style="width:85.2%;background:var(--deep)"></span><span style="width:13.1%;background:var(--light)"></span><span style="width:1.7%;background:var(--rem)"></span></div><span class="val">297분 · 깊은 85%</span></div>
+  <div class="srow"><span>ychanmo</span><div class="stack"><span style="width:100%;background:var(--deep)"></span></div><span class="val">300분 · 깊은 100%</span></div>
+  <div class="srow"><span>이선명</span><div class="stack"><span style="width:84%;background:var(--deep)"></span><span style="width:3.5%;background:var(--light)"></span><span style="width:12.5%;background:var(--rem)"></span></div><span class="val">343분 · 깊은 84%</span></div>
+  <div class="srow"><span>bmg55d</span><div class="stack"><span style="width:91%;background:var(--deep)"></span><span style="width:3.2%;background:var(--light)"></span><span style="width:5.8%;background:var(--rem)"></span></div><span class="val">602분 · 깊은 91%</span></div>
+  <div class="srow"><span>일반 성인</span><div class="stack"><span style="width:20%;background:var(--deep)"></span><span style="width:55%;background:var(--light)"></span><span style="width:25%;background:var(--rem)"></span></div><span class="val">깊은 15~25% (참고)</span></div>
+  <div class="legend"><span><i style="background:var(--deep)"></i>깊은 잠</span><span><i style="background:var(--light)"></i>얕은 잠</span><span><i style="background:var(--rem)"></i>렘</span></div>
+</div>
+
+<div class="card tablewrap" style="margin-top:12px">
+  <table>
+    <tr><th>지표</th><th>4명 값</th><th>실제 사람 기준</th><th>판단</th></tr>
+    <tr><td>숨 감지 비율</td><td class="n">86 · 88 · 95 · 92%</td><td>–</td><td><span class="tag ok">잘 잡힘</span></td></tr>
+    <tr><td>호흡수</td><td class="n">18 · 28 · 14 · 20회/분</td><td class="n">12~20</td><td><span class="tag ok">3명 정상</span> 28은 높음</td></tr>
+    <tr><td>무호흡+저호흡</td><td class="n">시간당 1.6 · 0.8 · 2.8 · 1.6</td><td>5 미만 정상</td><td><span class="tag mid">그럴듯</span> 검증 안 됨</td></tr>
+    <tr><td>렘</td><td class="n">2 · 0 · 13 · 6%</td><td class="n">20~25%</td><td><span class="tag mid">적게 나옴</span></td></tr>
+    <tr><td>깬 시간 / 효율</td><td class="n">0·1·24·2분 / 100·100·93·100%</td><td>효율 85~95%</td><td><span class="tag mid">너무 좋게 나옴</span></td></tr>
+    <tr><td>깊은 잠</td><td class="n">85 · 100 · 84 · 91%</td><td class="n">15~25%</td><td><span class="tag no">틀림</span></td></tr>
+    <tr><td>얕은 잠</td><td class="n">39 · 0 · 12 · 19분</td><td>약 50%</td><td><span class="tag no">틀림</span></td></tr>
+  </table>
+</div>
+<p class="cap">원인: 숨소리는 잘 잡히지만, 깸(0.04)·깊은 잠(0.005) 기준이 폰 마이크의 실제 소리 크기에 비해 너무 높습니다. 조용한 칸은 전부 깊은 잠, 깸은 아주 큰 소리만 잡혀 효율이 100% 가까이 나옵니다. 렘이 적은 것도 같은 원인과 이어집니다. 4명 × 1밤이라 표본이 작습니다.</p>
+
+<h2><span class="num">8</span>한계</h2>
+<p class="h2sub">결과를 해석하거나 기능을 넓힐 때 알아둘 점입니다.</p>
+<div class="warn">
+  <ul>
+    <li><b>기준값이 실제 사람으로 검증되지 않았습니다.</b> 모든 숫자는 컴퓨터로 합성한 가짜 밤 소리에서 맞춘 값이고, 실측에서 깊은 잠 기준이 맞지 않는 것이 확인됐습니다.</li>
+    <li><b>기종마다 마이크 감도가 다릅니다.</b> 같은 방이라도 소리 크기 값이 달라, 고정 기준값은 기종에 따라 치우칩니다. 그날 밤 소리에 맞춘 상대 기준이 대안입니다.</li>
+    <li><b>누구 소리인지는 모릅니다.</b> 옆 사람 숨소리, 선풍기 같은 주기적 소음을 내 숨으로 잡을 수 있습니다. 호흡수 28회 같은 높은 값이 그 경우일 수 있습니다.</li>
+    <li><b>진짜 깊은 잠·렘은 뇌파로 구분합니다.</b> 소리만으로는 추정을 넘기 어렵습니다. 워치 기록과 비교해 어느 정도 맞는지 확인하는 중입니다.</li>
+    <li><b>말의 내용은 다루지 않습니다.</b> 소리는 저장하지 않고, 30초마다 숫자만 남깁니다.</li>
+    <li><b>움직임 센서는 폰 위치에 좌우됩니다.</b> 폰이 침대 위면 뒤척임이 잡히지만, 협탁 위면 거의 잡히지 않습니다.</li>
+  </ul>
+</div>
+
+<h2><span class="num">9</span>소스 위치</h2>
+<p class="h2sub">Cheddar 쪽은 모두 <code>android/app/src/main/java/com/cheddar/care/sleep/</code> 아래입니다.</p>
+<div class="card tablewrap">
+  <table>
+    <tr><th>내용</th><th>Cheddar</th><th>DeltaSleep 원본</th></tr>
+    <tr><td>단계 판정 (렘 포함)</td><td><code>EpochClassifier.java</code></td><td><code>dsp/src/classifier.rs</code>, <code>phase_config.rs</code></td></tr>
+    <tr><td>소리 → 숫자</td><td><code>SoundFeatures.java</code></td><td><code>dsp/src/features.rs</code></td></tr>
+    <tr><td>말소리 판별</td><td><code>SpeechDetector.java</code></td><td><code>dsp/src/apnea.rs</code></td></tr>
+    <tr><td>숨소리 추적 · 무호흡</td><td><code>BreathingTracker.java</code></td><td><code>dsp/src/apnea.rs</code>, <code>apnea_config.rs</code>, <code>engine.rs</code></td></tr>
+    <tr><td>30초 묶기</td><td><code>SleepAnalyzer.java</code></td><td><code>dsp/src/engine.rs</code></td></tr>
+    <tr><td>하룻밤 결과 · 추가 지표</td><td><code>NightSummary.java</code></td><td><code>NightSummarizer.kt</code></td></tr>
+    <tr><td>밝기 · 움직임 기록</td><td><code>SleepSensors.java</code>, <code>SensorEpoch.java</code></td><td>—</td></tr>
+  </table>
+</div>
+
+<footer>
+  DeltaSleep · github.com/ntufar/DeltaSleep · MIT License. 실측값 출처: 구글 시트 '체다 사용자 데이터' 건강 데이터 탭(2026-11-30 조회). 일반 성인 단계 비율은 대략적인 참고값입니다.
+</footer>
+
+</main>
+</body>
+</html>

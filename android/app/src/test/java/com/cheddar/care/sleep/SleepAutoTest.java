@@ -41,12 +41,23 @@ public class SleepAutoTest {
     }
 
     @Test
-    public void unlock_endsOnlyInTheMorningAfterThreeHours() {
+    public void unlock_neverEndsBeforeElevenAm() {
+        // 2026-12-06: 아침에 잠금을 풀어도 끝내지 않는다(다시 자는 잠·늦잠) — 오전 11시가 지나야 끝
         long start = at(8, 22, 0);
         assertFalse("새벽 3시 화장실", SleepAuto.shouldEndOnUnlock(start, at(9, 3, 0), SEOUL));
-        assertTrue("아침 6시 반", SleepAuto.shouldEndOnUnlock(start, at(9, 6, 30), SEOUL));
-        assertFalse("시작하고 1시간", SleepAuto.shouldEndOnUnlock(at(9, 5, 0), at(9, 6, 0), SEOUL));
-        assertTrue("오전 9시 넘으면 무조건", SleepAuto.shouldEndOnUnlock(at(9, 7, 0), at(9, 9, 30), SEOUL));
+        assertFalse("아침 6시 반", SleepAuto.shouldEndOnUnlock(start, at(9, 6, 30), SEOUL));
+        assertFalse("오전 9시 반", SleepAuto.shouldEndOnUnlock(start, at(9, 9, 30), SEOUL));
+        assertTrue("오전 11시 넘으면 끝", SleepAuto.shouldEndOnUnlock(start, at(9, 11, 0), SEOUL));
+    }
+
+    @Test
+    public void morningUnlock_makesAnEarlyResultAfterThreeHours() {
+        long start = at(8, 22, 0);
+        assertFalse("새벽 3시 화장실", SleepAuto.isMorningUnlock(start, at(9, 3, 0), SEOUL));
+        assertTrue("아침 6시 반", SleepAuto.isMorningUnlock(start, at(9, 6, 30), SEOUL));
+        assertTrue("오전 10시 반", SleepAuto.isMorningUnlock(start, at(9, 10, 30), SEOUL));
+        assertFalse("시작하고 1시간", SleepAuto.isMorningUnlock(at(9, 5, 0), at(9, 6, 0), SEOUL));
+        assertFalse("11시가 지나면 최종 결과가 나온다", SleepAuto.isMorningUnlock(start, at(9, 11, 0), SEOUL));
     }
 
     @Test
@@ -54,14 +65,15 @@ public class SleepAutoTest {
         long start = at(24, 21, 9);
         assertFalse("밤중 앱 업데이트 — 이어서 잰다", SleepAuto.shouldFinishStale(start, at(24, 21, 15), true, SEOUL));
         assertFalse("새벽에 앱이 다시 떠도 이어서", SleepAuto.shouldFinishStale(start, at(25, 3, 0), true, SEOUL));
-        assertTrue("오전 9시가 지나면 마감", SleepAuto.shouldFinishStale(start, at(25, 9, 1), true, SEOUL));
+        assertFalse("오전 9시가 지나도 11시 전이면 이어서", SleepAuto.shouldFinishStale(start, at(25, 9, 1), true, SEOUL));
+        assertTrue("오전 11시가 지나면 마감", SleepAuto.shouldFinishStale(start, at(25, 11, 1), true, SEOUL));
         assertTrue("자동 기록을 껐으면 마감", SleepAuto.shouldFinishStale(start, at(24, 21, 15), false, SEOUL));
     }
 
     @Test
-    public void hardEnd_isNextNineAm() {
-        assertEquals(at(9, 9, 0), SleepAuto.hardEndMs(at(8, 22, 0), SEOUL));
-        assertEquals(at(9, 9, 0), SleepAuto.hardEndMs(at(9, 1, 0), SEOUL));
+    public void hardEnd_isNextElevenAm() {
+        assertEquals(at(9, 11, 0), SleepAuto.hardEndMs(at(8, 22, 0), SEOUL));
+        assertEquals(at(9, 11, 0), SleepAuto.hardEndMs(at(9, 1, 0), SEOUL));
     }
 
     @Test

@@ -108,6 +108,17 @@ public class SensorEpochTest {
     }
 
     @Test
+    public void seriesJsonCarriesPickupLightOnlyWhenThereIsOne() {
+        List<Epoch> epochs = new ArrayList<>();
+        epochs.add(new Epoch(1_000_000L, Epoch.DEEP, 0.01f, 1e-5f, 0f));
+        epochs.add(new Epoch(1_030_000L, Epoch.DEEP, 0.01f, 1e-5f, 0f));
+        List<long[]> pickups = new ArrayList<>();
+        assertTrue(!SensorEpoch.seriesJson(epochs, new HashMap<>(), pickups).contains("pick"));
+        pickups.add(new long[] { 1_042_400L, 64 }); // 첫 칸 끝에서 42.4초 뒤, 최대 밝기 64
+        assertTrue(SensorEpoch.seriesJson(epochs, new HashMap<>(), pickups).endsWith(",\"pick\":[[42,64]]}"));
+    }
+
+    @Test
     public void seriesJsonWithoutSensorsStillCarriesSound() {
         List<Epoch> epochs = new ArrayList<>();
         epochs.add(new Epoch(1_000_000L, Epoch.LIGHT, 0.01f, 1e-6f, 0f));
