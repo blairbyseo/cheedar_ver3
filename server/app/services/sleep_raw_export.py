@@ -74,11 +74,16 @@ def _sheet(wb: Workbook, title: str, columns: list[tuple[str, int]]):
 
 
 def _add_series(epochs, day: DateType, series: dict) -> None:
+    if not isinstance(series, dict) or not series.get("t"):
+        return
     start = series["start_ms"]
+    # 예전 형식(v1)에는 움직임 최대·폰 자세가 없다 → 빈칸
+    cols = [series.get(key) or [] for key in _EPOCH_KEYS]
+    phases = series.get("phase") or []
     for i, t in enumerate(series["t"]):
         epochs.append(
-            [day, _from_ms(start + t * 1000), _PHASES.get(series["phase"][i])]
-            + [series[key][i] for key in _EPOCH_KEYS]
+            [day, _from_ms(start + t * 1000), _PHASES.get(phases[i]) if i < len(phases) else None]
+            + [c[i] if i < len(c) else None for c in cols]
         )
 
 

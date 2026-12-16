@@ -16,7 +16,7 @@ from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, Header, HTTPException, status
 from pydantic import BaseModel, Field
-from sqlalchemy import select, tuple_
+from sqlalchemy import Text, cast, select, tuple_
 from sqlalchemy.orm import Session, undefer
 
 from app.core.config import get_settings
@@ -285,7 +285,12 @@ def _raw_nights(db: Session, pairs: list[tuple[int, DateType]] | None = None, wi
         stmt = (
             select(model)
             .join(User, User.id == model.user_id)
-            .where(User.deleted_at.is_(None), model.sensor_series.is_not(None))
+            .where(
+                User.deleted_at.is_(None),
+                model.sensor_series.is_not(None),
+                # JSON 안의 null 로 저장된 밤(예전 앱)도 기록이 없는 밤이다
+                cast(model.sensor_series, Text) != "null",
+            )
         )
         if with_series:
             stmt = stmt.options(undefer(model.sensor_series))
@@ -348,7 +353,12 @@ def sleep_raw_rows(
         epochs = []
         for r in rows:
             series = r.sensor_series
+            if not isinstance(series, dict) or not series.get("t"):
+                continue
             start = series["start_ms"]
+            # 예전 형식(v1)에는 움직임 최대·폰 자세가 없다 → 빈칸
+            cols = [series.get(k) or [] for k in ("lux", "move", "peak", "face")]
+            phases = series.get("phase") or []
             for i, t in enumerate(series["t"]):
                 ms = start + t * 1000
                 epochs.append(
@@ -358,9 +368,9 @@ def sleep_raw_rows(
                             label,
                             n.day.isoformat(),
                             datetime.fromtimestamp(ms / 1000, KST).strftime("%Y-%m-%d %H:%M:%S"),
-                            _PHASES.get(series["phase"][i], ""),
+                            _PHASES.get(phases[i], "") if i < len(phases) else "",
                         ]
-                        + ["" if series[k][i] is None else series[k][i] for k in ("lux", "move", "peak", "face")],
+                        + ["" if i >= len(c) or c[i] is None else c[i] for c in cols],
                     )
                 )
         epochs.sort(key=lambda e: e[0])

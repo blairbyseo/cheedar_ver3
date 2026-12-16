@@ -193,7 +193,12 @@ def _series(start_ms: int, n: int = 2) -> dict:
 
 @pytest.fixture
 def raw(ctx):
+    from sqlalchemy import JSON
+
     from app.models.sleep_empty_night import SleepEmptyNight
+
+    global JSON_NULL
+    JSON_NULL = JSON.NULL
 
     db = app.dependency_overrides[get_db]()
     SleepEmptyNight.__table__.create(db.get_bind())
@@ -212,6 +217,12 @@ def raw(ctx):
             ),
             DailySleep(user_id=bob.id, day=date(2026, 11, 27), asleep_minutes=300, source="phone_mic",
                        sensor_series=_series(int(night.timestamp() * 1000))),
+            # 예전 앱: 기록이 JSON null 로 저장된 밤, 움직임 최대·폰 자세가 없는 예전 형식(v1) 밤
+            DailySleep(user_id=bob.id, day=date(2026, 11, 25), asleep_minutes=300, source="phone_mic",
+                       sensor_series=JSON_NULL),
+            DailySleep(user_id=bob.id, day=date(2026, 11, 26), asleep_minutes=300, source="phone_mic",
+                       sensor_series={"v": 1, "start_ms": int(night.timestamp() * 1000), "t": [0],
+                                      "phase": [2], "lux": [3], "move": [4]}),
             DailySleep(user_id=gone.id, day=date(2026, 11, 27), asleep_minutes=300, source="phone_mic",
                        sensor_series=_series(int(night.timestamp() * 1000))),
         ]
@@ -225,9 +236,9 @@ def test_sleep_raw_list_has_versions_and_skips_deleted_or_empty(raw):
     assert client.get("/api/sheet-sync/sleep-raw").status_code == 401
     data = client.get("/api/sheet-sync/sleep-raw", headers={"X-Sync-Token": TOKEN}).json()
     assert data["header"][:4] == ["아이디", "날짜(일어난 날)", "시각(30초 칸의 끝)", "그 순간의 판정"]
-    # 30초 기록이 없는 11/26 밤과 탈퇴 회원은 없다
+    # 30초 기록이 없는 밤(alice 11/26, bob 11/25 의 JSON null)과 탈퇴 회원은 없다
     assert [(n["key"], n["uid"]) for n in data["nights"]] == [
-        ("alice|2026-11-27", alice.id), ("bob|2026-11-27", bob.id)]
+        ("bob|2026-11-26", bob.id), ("alice|2026-11-27", alice.id), ("bob|2026-11-27", bob.id)]
     assert all(n["ver"] for n in data["nights"])
 
 
@@ -246,6 +257,18 @@ def test_sleep_raw_rows_merge_nights_without_sound_or_pickups(raw):
     assert rows[2] == ["alice", "2026-11-27", "2026-11-27 00:00:30", "깊은 잠", 5, 8, 25, -100]
     assert rows[1][4:] == ["", "", "", ""]
     assert all(len(r) == 8 for r in rows)
+
+
+def test_sleep_raw_rows_old_format_leaves_missing_columns_blank(raw):
+    client, _, bob = raw
+    res = client.post(
+        "/api/sheet-sync/sleep-raw", headers={"X-Sync-Token": TOKEN},
+        json={"nights": [{"uid": bob.id, "day": "2026-11-26"}, {"uid": bob.id, "day": "2026-11-25"}]},
+    )
+    assert res.status_code == 200
+    nights = res.json()["nights"]
+    assert [n["key"] for n in nights] == ["bob|2026-11-26"]
+    assert nights[0]["rows"][0][3:] == ["깊은 잠", 3, 4, "", ""]
 
 
 def test_sleep_raw_rows_limit(raw):
