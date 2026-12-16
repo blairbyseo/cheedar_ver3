@@ -4,6 +4,7 @@
 - 참여율: 아이디 · 닉네임 · XP (높은 순)
 - 건강 데이터: 걸음·수면 요약 (건강 기록이 있는 회원만, 출처 열은 넣지 않음)
 - 수면 기록: 하룻밤 = 한 줄, 지난 밤 전부 (DB 에 쌓인 것을 매번 통째로 다시 씀)
+- 시트4(수면 30초 기록): 30초 = 한 줄, 누적. 바뀐 밤만 주고받는다(/sleep-raw, 2026-12-16)
 
 보안: 관리자 로그인 대신 비밀 토큰(X-Sync-Token)으로 연다. 토큰은 시트 편집자에게 보일 수
 있으므로, 이 주소는 **시트에 이미 보이는 값만** 돌려준다(이메일·채팅·설문 등은 절대 넣지 않는다).
@@ -14,13 +15,15 @@ from datetime import date as DateType
 from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, Header, HTTPException, status
-from sqlalchemy import select
-from sqlalchemy.orm import Session
+from pydantic import BaseModel, Field
+from sqlalchemy import select, tuple_
+from sqlalchemy.orm import Session, undefer
 
 from app.core.config import get_settings
 from app.core.database import get_db
 from app.models.daily_sleep import DailySleep
 from app.models.daily_steps import DailySteps
+from app.models.sleep_empty_night import SleepEmptyNight
 from app.models.user import User
 
 router = APIRouter(prefix="/api/sheet-sync", tags=["sheet-sync"])
@@ -254,3 +257,118 @@ def sheet_sync(
         "health": [health_header or _EMPTY_HEALTH_HEADER] + health_rows,
         "sleep_log": sleep_log,
     }
+
+
+# -- 시트4: 수면 30초 기록 (누적) ---------------------------------------------------
+# 시트가 매번 20만 줄을 다시 받지 않게, 목록(밤마다 버전)을 먼저 보고 바뀐 밤만 받아 간다.
+# 밤 하나 = (아이디, 일어난 날). 결과가 없는 밤의 기록도 같은 날로 합친다.
+# 관리자 엑셀과 같은 항목 — 소리·숨 항목과 폰 집은 순간은 넣지 않는다(사용자 결정).
+
+SLEEP_RAW_HEADER = [
+    "아이디",
+    "날짜(일어난 날)",
+    "시각(30초 칸의 끝)",
+    "그 순간의 판정",
+    "밝기(럭스)",
+    "움직임 평균(mm/s²)",
+    "움직임 최대(mm/s²)",
+    "폰 자세(+100 화면 위, -100 엎음)",
+]
+SLEEP_RAW_MAX_NIGHTS = 40  # 한 번에 받아 갈 수 있는 밤 수
+_PHASES = {-1: "화면 켜짐(안 잼)", 0: "깸", 1: "얕은 잠", 2: "깊은 잠", 3: "렘"}
+
+
+def _raw_nights(db: Session, pairs: list[tuple[int, DateType]] | None = None, with_series: bool = False):
+    """(user_id, day) → [기록 행…]. 탈퇴 회원·30초 기록이 없는 밤은 뺀다."""
+    out: dict[tuple[int, DateType], list] = {}
+    for model in (DailySleep, SleepEmptyNight):
+        stmt = (
+            select(model)
+            .join(User, User.id == model.user_id)
+            .where(User.deleted_at.is_(None), model.sensor_series.is_not(None))
+        )
+        if with_series:
+            stmt = stmt.options(undefer(model.sensor_series))
+        if pairs is not None:
+            stmt = stmt.where(tuple_(model.user_id, model.day).in_(pairs))
+        for row in db.execute(stmt).scalars():
+            out.setdefault((row.user_id, row.day), []).append(row)
+    return out
+
+
+def _utc(value: datetime) -> datetime:
+    return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+
+
+def _version(rows) -> str:
+    return max(_utc(r.updated_at) for r in rows).isoformat()
+
+
+class SleepRawNight(BaseModel):
+    uid: int
+    day: DateType
+
+
+class SleepRawRequest(BaseModel):
+    nights: list[SleepRawNight] = Field(min_length=1, max_length=SLEEP_RAW_MAX_NIGHTS)
+
+
+@router.get("/sleep-raw")
+def sleep_raw_list(
+    x_sync_token: str | None = Header(default=None),
+    db: Session = Depends(get_db),
+) -> dict:
+    """시트4 에 있어야 할 밤 목록과 버전. 시트는 버전이 바뀐 밤만 지우고 다시 받는다."""
+    _check_token(x_sync_token)
+    users = {u.id: u.user_id for u in db.execute(select(User).where(User.deleted_at.is_(None))).scalars()}
+    nights = [
+        {"key": f"{users[uid]}|{day.isoformat()}", "uid": uid, "day": day.isoformat(), "ver": _version(rows)}
+        for (uid, day), rows in sorted(_raw_nights(db).items(), key=lambda kv: (kv[0][1], kv[0][0]))
+    ]
+    return {"header": SLEEP_RAW_HEADER, "nights": nights}
+
+
+@router.post("/sleep-raw")
+def sleep_raw_rows(
+    body: SleepRawRequest,
+    x_sync_token: str | None = Header(default=None),
+    db: Session = Depends(get_db),
+) -> dict:
+    """요청한 밤들의 30초 기록 행. 시각은 한국 시간."""
+    _check_token(x_sync_token)
+    pairs = list({(n.uid, n.day) for n in body.nights})
+    found = _raw_nights(db, pairs, with_series=True)
+    users = {u.id: u.user_id for u in db.execute(select(User).where(User.id.in_([p[0] for p in pairs]))).scalars()}
+    out = []
+    for n in body.nights:
+        rows = found.get((n.uid, n.day))
+        if not rows:  # 그사이 지워진 밤(탈퇴 등) — 시트가 목록에서 뺀다
+            continue
+        label = users[n.uid]
+        epochs = []
+        for r in rows:
+            series = r.sensor_series
+            start = series["start_ms"]
+            for i, t in enumerate(series["t"]):
+                ms = start + t * 1000
+                epochs.append(
+                    (
+                        ms,
+                        [
+                            label,
+                            n.day.isoformat(),
+                            datetime.fromtimestamp(ms / 1000, KST).strftime("%Y-%m-%d %H:%M:%S"),
+                            _PHASES.get(series["phase"][i], ""),
+                        ]
+                        + ["" if series[k][i] is None else series[k][i] for k in ("lux", "move", "peak", "face")],
+                    )
+                )
+        epochs.sort(key=lambda e: e[0])
+        out.append(
+            {
+                "key": f"{label}|{n.day.isoformat()}",
+                "ver": _version(rows),
+                "rows": [row for _, row in epochs],
+            }
+        )
+    return {"nights": out}

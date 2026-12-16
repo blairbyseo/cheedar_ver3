@@ -13,7 +13,10 @@
  *    (단, 순서가 XP 순으로 바뀌므로 줄 옆 메모는 다른 회원 옆으로 밀릴 수 있다).
  *  - '건강 데이터' 시트: 전체를 지우고 다시 쓴다. (회원당 한 줄 — 수면은 가장 최근 밤만)
  *  - '수면 기록' 시트: 전체를 지우고 다시 쓴다. (하룻밤 = 한 줄, 지난 밤 전부. 없으면 자동으로 만든다)
- *  - 세 시트 모두 매번 예전 서식을 지우고 같은 글꼴·크기·색·테두리로 다시 칠한다.
+ *  - '시트4'(수면 30초 기록): 30초 = 한 줄로 쌓는다. 매번 다시 쓰지 않고 새로 생기거나 바뀐 밤만
+ *    지우고 다시 받는다. 어떤 밤이 들어 있는지는 숨긴 시트 '_시트4_목록'에 적어 둔다(지우지 마세요).
+ *    시트 이름을 바꿔도 시트 번호로 찾는다. 시트 전체가 900만 칸에 가까워지면 더 넣지 않는다.
+ *  - 위 세 시트는 매번 예전 서식을 지우고 같은 글꼴·크기·색·테두리로 다시 칠한다.
  *  - 각 시트 A1 셀 메모에 마지막 동기화 시각을 남긴다.
  */
 
@@ -24,6 +27,7 @@ const SLEEP_LOG_SHEET = '수면 기록';
 const INTERVAL_MINUTES = 10;
 
 function syncCheddar() {
+  const startedAt = Date.now();
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(30 * 1000)) return; // 이전 실행이 아직 도는 중
 
@@ -63,6 +67,9 @@ function syncCheddar() {
       writeTable_(s, data.sleep_log);
       s.getRange('A1').setNote('마지막 동기화: ' + data.updated_at);
     }
+
+    // 4) 시트4 — 수면 30초 기록 (누적, 바뀐 밤만)
+    syncSleepRaw_(ss, token, startedAt, data.updated_at);
   } finally {
     lock.releaseLock();
   }
@@ -150,4 +157,182 @@ function writeTable_(sheet, rows) {
 
 function getOrCreateSheet_(ss, name) {
   return ss.getSheetByName(name) || ss.insertSheet(name);
+}
+
+// ---- 시트4: 수면 30초 기록 (누적) ----------------------------------------------------
+const RAW_SHEET_ID = 77991091; // '시트4' — 이름을 바꿔도 찾도록 시트 번호로 찾는다
+const RAW_INDEX_SHEET = '_시트4_목록'; // 숨김 — 시트4 에 들어간 밤(아이디|날짜)과 버전
+const RAW_COLS = 8;
+const RAW_TEXT_COLS = 4; // 아이디·날짜·시각·판정은 글자 그대로
+const RAW_BATCH = 15; // 한 번에 받아 오는 밤 수 (밤 하나 약 1,400줄)
+const RAW_TIME_BUDGET_MS = 4 * 60 * 1000; // Apps Script 한 번 실행 한도(6분) 안에서 멈춘다
+const MAX_CELLS = 9000000; // 구글 시트 한도 1,000만 칸 — 넘으면 다른 시트 동기화까지 멈추므로 여유를 둔다
+
+function syncSleepRaw_(ss, token, startedAt, updatedAt) {
+  const sheet = ss.getSheets().filter((s) => s.getSheetId() === RAW_SHEET_ID)[0];
+  if (!sheet) return; // 시트4 를 지웠으면 건너뜀
+
+  const list = fetchJson_(SYNC_URL + '/sleep-raw', token);
+  const want = {};
+  list.nights.forEach((n) => (want[n.key] = n));
+
+  const index = readIndex_(ss);
+  if (sheet.getLastRow() === 0 || String(sheet.getRange(1, 1).getValue()) !== list.header[0]) {
+    prepareRawSheet_(sheet, list.header);
+    index.map = {};
+  }
+
+  // 지울 밤: 목록에서 빠졌거나(탈퇴·아이디 변경) 버전이 바뀐 밤 + 이번에 받을 밤(중간에 끊겨 남은 줄 정리)
+  const drop = {};
+  Object.keys(index.map).forEach((key) => {
+    if (!want[key] || want[key].ver !== index.map[key]) drop[key] = true;
+  });
+  const todo = list.nights.filter((n) => drop[n.key] || !index.map[n.key]);
+  todo.forEach((n) => (drop[n.key] = true));
+  if (Object.keys(drop).length) {
+    deleteRawRows_(sheet, (key) => drop[key] || !want[key]);
+    Object.keys(drop).forEach((key) => delete index.map[key]);
+    writeIndex_(index);
+  }
+
+  let note = '';
+  for (let i = 0; i < todo.length; i += RAW_BATCH) {
+    if (Date.now() - startedAt > RAW_TIME_BUDGET_MS) {
+      note = '\n남은 ' + (todo.length - i) + '밤은 다음 동기화 때 넣어요.';
+      break;
+    }
+    if (totalCells_(ss) > MAX_CELLS) {
+      note = '\n⚠️ 시트 전체 칸 수가 한도(1,000만)에 가까워 새 기록을 더 넣지 않았어요.';
+      break;
+    }
+    const got = fetchJson_(SYNC_URL + '/sleep-raw', token, {
+      nights: todo.slice(i, i + RAW_BATCH).map((n) => ({ uid: n.uid, day: n.day })),
+    });
+    let rows = [];
+    got.nights.forEach((n) => (rows = rows.concat(n.rows)));
+    appendRawRows_(sheet, rows);
+    got.nights.forEach((n) => (index.map[n.key] = n.ver));
+    writeIndex_(index);
+  }
+  if (todo.length || Object.keys(drop).length) refreshFilter_(sheet);
+  sheet.getRange('A1').setNote('마지막 동기화: ' + updatedAt + note);
+}
+
+/** 서버 호출. body 가 있으면 POST(JSON). */
+function fetchJson_(url, token, body) {
+  const options = { headers: { 'X-Sync-Token': token }, muteHttpExceptions: true };
+  if (body) {
+    options.method = 'post';
+    options.contentType = 'application/json';
+    options.payload = JSON.stringify(body);
+  }
+  const res = UrlFetchApp.fetch(url, options);
+  if (res.getResponseCode() !== 200) {
+    throw new Error('체다 서버 응답 ' + res.getResponseCode() + ': ' + res.getContentText().slice(0, 200));
+  }
+  return JSON.parse(res.getContentText());
+}
+
+/** 처음 한 번: 시트를 비우고 머리글을 쓴다. 쓰지 않는 열은 지워 칸 수를 아낀다. */
+function prepareRawSheet_(sheet, header) {
+  const filter = sheet.getFilter();
+  if (filter) filter.remove();
+  sheet.clear();
+  if (sheet.getMaxColumns() > RAW_COLS) {
+    sheet.deleteColumns(RAW_COLS + 1, sheet.getMaxColumns() - RAW_COLS);
+  }
+  if (sheet.getMaxRows() > 2) sheet.deleteRows(3, sheet.getMaxRows() - 2);
+  const head = sheet.getRange(1, 1, 1, RAW_COLS);
+  head.setValues([header]);
+  head
+    .setFontFamily(STYLE.font)
+    .setFontSize(STYLE.size)
+    .setFontWeight('bold')
+    .setFontColor(STYLE.sleepHeaderColor)
+    .setBackground(STYLE.sleepHeaderBg)
+    .setHorizontalAlignment('center')
+    .setWrap(true);
+  sheet.setFrozenRows(1);
+  sheet.setColumnWidths(1, RAW_COLS, 130);
+  sheet.setColumnWidth(3, 160);
+}
+
+/** 맨 아래에 줄을 붙인다. */
+function appendRawRows_(sheet, rows) {
+  if (!rows.length) return;
+  const start = sheet.getLastRow() + 1;
+  const lack = start + rows.length - 1 - sheet.getMaxRows();
+  if (lack > 0) sheet.insertRowsAfter(sheet.getMaxRows(), lack);
+  sheet.getRange(start, 1, rows.length, RAW_TEXT_COLS).setNumberFormat('@');
+  sheet.getRange(start, 1, rows.length, RAW_COLS).setValues(rows);
+}
+
+/** shouldDelete(아이디|날짜) 가 참인 줄을 지운다. 정렬해 둬도 되도록 이어진 묶음마다 아래부터 지운다. */
+function deleteRawRows_(sheet, shouldDelete) {
+  const last = sheet.getLastRow();
+  if (last < 2) return;
+  const keys = sheet.getRange(2, 1, last - 1, 2).getDisplayValues();
+  const runs = [];
+  let runStart = -1;
+  for (let i = 0; i <= keys.length; i++) {
+    const hit = i < keys.length && shouldDelete(keys[i][0] + '|' + keys[i][1]);
+    if (hit && runStart < 0) runStart = i;
+    if (!hit && runStart >= 0) {
+      runs.push([runStart + 2, i - runStart]);
+      runStart = -1;
+    }
+  }
+  for (let j = runs.length - 1; j >= 0; j--) {
+    // 맨 아래 줄까지 지우면 시트에 줄이 하나도 안 남을 수 있어 한 줄은 남긴다
+    if (runs[j][0] + runs[j][1] - 1 >= sheet.getMaxRows() && runs[j][0] === 2) {
+      sheet.getRange(2, 1, runs[j][1], RAW_COLS).clearContent();
+      if (runs[j][1] > 1) sheet.deleteRows(3, runs[j][1] - 1);
+    } else {
+      sheet.deleteRows(runs[j][0], runs[j][1]);
+    }
+  }
+}
+
+/** 필터 범위를 늘어난 줄까지 다시 잡는다. 누군가 골라 둔 조건(예: 아이디)은 그대로 둔다. */
+function refreshFilter_(sheet) {
+  const old = sheet.getFilter();
+  const criteria = [];
+  if (old) {
+    for (let c = 1; c <= RAW_COLS; c++) criteria[c] = old.getColumnFilterCriteria(c);
+    old.remove();
+  }
+  const filter = sheet.getRange(1, 1, Math.max(sheet.getLastRow(), 2), RAW_COLS).createFilter();
+  for (let c = 1; c <= RAW_COLS; c++) if (criteria[c]) filter.setColumnFilterCriteria(c, criteria[c]);
+}
+
+function readIndex_(ss) {
+  let sheet = ss.getSheetByName(RAW_INDEX_SHEET);
+  if (!sheet) {
+    sheet = ss.insertSheet(RAW_INDEX_SHEET);
+    sheet.hideSheet();
+  }
+  const map = {};
+  const last = sheet.getLastRow();
+  if (last > 0) {
+    sheet.getRange(1, 1, last, 2).getDisplayValues().forEach((r) => {
+      if (r[0]) map[r[0]] = r[1];
+    });
+  }
+  return { sheet: sheet, map: map };
+}
+
+function writeIndex_(index) {
+  const rows = Object.keys(index.map).map((k) => [k, index.map[k]]);
+  index.sheet.clearContents();
+  if (!rows.length) return;
+  if (index.sheet.getMaxRows() < rows.length) {
+    index.sheet.insertRowsAfter(index.sheet.getMaxRows(), rows.length - index.sheet.getMaxRows());
+  }
+  const range = index.sheet.getRange(1, 1, rows.length, 2);
+  range.setNumberFormat('@');
+  range.setValues(rows);
+}
+
+function totalCells_(ss) {
+  return ss.getSheets().reduce((sum, s) => sum + s.getMaxRows() * s.getMaxColumns(), 0);
 }

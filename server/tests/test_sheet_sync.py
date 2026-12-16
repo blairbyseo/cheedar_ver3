@@ -176,3 +176,80 @@ def test_admin_links_requires_admin_and_returns_url(monkeypatch):
         assert client.get("/api/admin/links").json() == {"google_sheet_url": url}
     finally:
         app.dependency_overrides.clear()
+
+
+# -- 시트4: 수면 30초 기록 ---------------------------------------------------------
+
+
+def _series(start_ms: int, n: int = 2) -> dict:
+    return {
+        "v": 2, "start_ms": start_ms, "t": [i * 30 for i in range(n)], "phase": [-1] + [2] * (n - 1),
+        "lux": [None] + [5] * (n - 1), "move": [None] + [8] * (n - 1), "peak": [None] + [25] * (n - 1),
+        "face": [None] + [-100] * (n - 1), "rms": [None] + [1] * (n - 1), "rms_sd": [None] + [1] * (n - 1),
+        "speech": [None] + [1] * (n - 1), "breath_ms": [None] + [3000] * (n - 1),
+        "breath_cv": [None] + [100] * (n - 1), "pick": [[30, 4]],
+    }
+
+
+@pytest.fixture
+def raw(ctx):
+    from app.models.sleep_empty_night import SleepEmptyNight
+
+    db = app.dependency_overrides[get_db]()
+    SleepEmptyNight.__table__.create(db.get_bind())
+    alice, bob, gone = db.query(User).order_by(User.id).all()
+    night = datetime(2026, 11, 26, 15, 0, tzinfo=timezone.utc)  # KST 11/27 00:00
+    db.query(DailySleep).filter_by(user_id=alice.id, day=date(2026, 11, 27)).update(
+        {"sensor_series": _series(int(night.timestamp() * 1000))}
+    )
+    db.add_all(
+        [
+            # 같은 날 결과 없이 끊긴 앞부분 — 같은 밤으로 합쳐진다
+            SleepEmptyNight(
+                user_id=alice.id, day=date(2026, 11, 27), started_at=night, ended_at=night,
+                reason="stopped", measured_minutes=1, candidate_minutes=0, gap_minutes=0,
+                interrupted=True, sensor_series=_series(int(night.timestamp() * 1000) - 3600_000, 1),
+            ),
+            DailySleep(user_id=bob.id, day=date(2026, 11, 27), asleep_minutes=300, source="phone_mic",
+                       sensor_series=_series(int(night.timestamp() * 1000))),
+            DailySleep(user_id=gone.id, day=date(2026, 11, 27), asleep_minutes=300, source="phone_mic",
+                       sensor_series=_series(int(night.timestamp() * 1000))),
+        ]
+    )
+    db.commit()
+    return ctx, alice, bob
+
+
+def test_sleep_raw_list_has_versions_and_skips_deleted_or_empty(raw):
+    client, alice, bob = raw
+    assert client.get("/api/sheet-sync/sleep-raw").status_code == 401
+    data = client.get("/api/sheet-sync/sleep-raw", headers={"X-Sync-Token": TOKEN}).json()
+    assert data["header"][:4] == ["아이디", "날짜(일어난 날)", "시각(30초 칸의 끝)", "그 순간의 판정"]
+    # 30초 기록이 없는 11/26 밤과 탈퇴 회원은 없다
+    assert [(n["key"], n["uid"]) for n in data["nights"]] == [
+        ("alice|2026-11-27", alice.id), ("bob|2026-11-27", bob.id)]
+    assert all(n["ver"] for n in data["nights"])
+
+
+def test_sleep_raw_rows_merge_nights_without_sound_or_pickups(raw):
+    client, alice, _ = raw
+    res = client.post(
+        "/api/sheet-sync/sleep-raw", headers={"X-Sync-Token": TOKEN},
+        json={"nights": [{"uid": alice.id, "day": "2026-11-27"}, {"uid": 3, "day": "2026-11-27"}]},
+    )
+    nights = res.json()["nights"]
+    assert len(nights) == 1  # 탈퇴 회원 밤은 빠진다
+    rows = nights[0]["rows"]
+    assert nights[0]["key"] == "alice|2026-11-27"
+    # 결과 없는 앞부분(23:00) + 결과 있는 밤(00:00, 00:00:30) 시간순
+    assert [r[2] for r in rows] == ["2026-11-26 23:00:00", "2026-11-27 00:00:00", "2026-11-27 00:00:30"]
+    assert rows[2] == ["alice", "2026-11-27", "2026-11-27 00:00:30", "깊은 잠", 5, 8, 25, -100]
+    assert rows[1][4:] == ["", "", "", ""]
+    assert all(len(r) == 8 for r in rows)
+
+
+def test_sleep_raw_rows_limit(raw):
+    client, alice, _ = raw
+    many = [{"uid": alice.id, "day": "2026-11-27"}] * 41
+    res = client.post("/api/sheet-sync/sleep-raw", headers={"X-Sync-Token": TOKEN}, json={"nights": many})
+    assert res.status_code == 422
