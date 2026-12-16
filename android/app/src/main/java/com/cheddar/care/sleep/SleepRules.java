@@ -78,11 +78,14 @@ final class SleepRules {
         final boolean[] asleep;
         /** 결과에 들어가는 묶음들 {잠든 칸, 마지막 잠 칸, 잠 칸 수}. 결과가 없으면 비어 있다. */
         final List<int[]> bundles;
+        /** 길이 규칙(2시간·묶음)을 적용하기 전 잠으로 본 칸 수 — 결과가 없는 밤의 이유를 가리는 데만 쓴다. */
+        final int candidateEpochs;
 
-        Verdict(int[] phases, boolean[] asleep, List<int[]> bundles) {
+        Verdict(int[] phases, boolean[] asleep, List<int[]> bundles, int candidateEpochs) {
             this.phases = phases;
             this.asleep = asleep;
             this.bundles = bundles;
+            this.candidateEpochs = candidateEpochs;
         }
 
         int sleepEpochs() {
@@ -246,6 +249,9 @@ final class SleepRules {
         }
         for (int i = 0; i < n; i++) if (hard[i] || pickAwake[i]) asleep[i] = false;
 
+        int candidateEpochs = 0;
+        for (boolean a : asleep) if (a) candidateEpochs++;
+
         // ── 길이 규칙: 구간 → 짧은 확인 잇기 → 2시간 ──
         List<int[]> seg = new ArrayList<>();      // {첫 칸, 마지막 칸, 잠 칸 수, 무리 번호}
         List<Double> segFace = new ArrayList<>(); // 구간의 자세 중앙값(없으면 NaN)
@@ -295,7 +301,7 @@ final class SleepRules {
 
         boolean[] keep = new boolean[n];
         for (int[] b : big) for (int k = b[0]; k <= b[1]; k++) keep[k] = asleep[k];
-        return new Verdict(ph, keep, big);
+        return new Verdict(ph, keep, big, candidateEpochs);
     }
 
     /** 잠 칸을 1시간 끊김 기준으로 묶는다 — {잠든 칸(10칸 연속의 시작), 마지막 잠 칸, 그 사이 잠 칸 수}. */

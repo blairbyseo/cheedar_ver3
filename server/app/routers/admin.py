@@ -5,17 +5,19 @@ from datetime import date as DateType
 from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from fastapi.responses import StreamingResponse
+from fastapi.responses import Response, StreamingResponse
 from sqlalchemy import case, func, or_, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, undefer
 
 from app.core.config import get_settings
 from app.core.database import get_db
 from app.core.deps import get_current_admin
 from app.schemas.health import SLEEP_DETAIL_FIELDS
 from app.services.account import anonymize_user
+from app.services.sleep_raw_export import build_sleep_raw_xlsx
 from app.models.chat import ChatMessage, ChatRole
 from app.models.daily_sleep import DailySleep
+from app.models.sleep_empty_night import SleepEmptyNight
 from app.models.sleep_reference import SleepReferenceSession
 from app.models.step_reference import StepReferenceDay
 from app.models.daily_steps import DailySteps
@@ -757,6 +759,39 @@ def get_user_health(
             round(sum(r.asleep_minutes for r in sleep.values()) / len(sleep)) if sleep else None
         ),
         last_synced_at=max(synced) if synced else None,
+    )
+
+
+@router.get("/users/{user_id}/sleep-raw")
+def export_user_sleep_raw(
+    user_id: int,
+    days: int = Query(default=3, ge=1, le=7),
+    db: Session = Depends(get_db),
+) -> Response:
+    """특정 회원의 최근 days일(KST 오늘 포함, 일어난 날 기준) 수면 원자료(30초 기록) 엑셀.
+
+    결과가 없는 밤(sleep_empty_nights)도 이유와 함께 넣는다. 파일에는 아이디·닉네임이 없다.
+    """
+    _get_user_or_404(user_id, db)
+    today = datetime.now(KST).date()
+    start = today - timedelta(days=days - 1)
+    nights = db.scalars(
+        select(DailySleep)
+        .options(undefer(DailySleep.sensor_series))
+        .where(DailySleep.user_id == user_id, DailySleep.day.between(start, today))
+    ).all()
+    empties = db.scalars(
+        select(SleepEmptyNight)
+        .options(undefer(SleepEmptyNight.sensor_series))
+        .where(SleepEmptyNight.user_id == user_id, SleepEmptyNight.day.between(start, today))
+    ).all()
+    if not nights and not empties:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, f"최근 {days}일 동안 받은 수면 기록이 없어요.")
+    filename = f"cheddar_sleep_raw_{user_id}_{today:%Y%m%d}_{days}days.xlsx"
+    return Response(
+        build_sleep_raw_xlsx(start, today, nights, empties),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"', "Cache-Control": "no-store"},
     )
 
 

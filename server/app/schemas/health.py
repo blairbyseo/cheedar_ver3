@@ -2,7 +2,7 @@ from datetime import date as DateType
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import AwareDatetime, BaseModel, Field, field_validator
 
 
 class DailyStepsIn(BaseModel):
@@ -147,6 +147,27 @@ SLEEP_DETAIL_FIELDS = (
     "apnea_count",
     "hypopnea_count",
 )
+
+
+class SleepEmptyNightIn(BaseModel):
+    """측정은 했지만 수면 결과가 나오지 않은 밤 하나(앱이 이유와 30초 기록을 보낸다)."""
+
+    day: DateType
+    started_at: AwareDatetime
+    ended_at: AwareDatetime
+    reason: str = Field(min_length=1, max_length=32)
+    measured_minutes: int = Field(ge=0, le=48 * 60)
+    candidate_minutes: int = Field(ge=0, le=48 * 60)
+    gap_minutes: int = Field(default=0, ge=0, le=48 * 60)
+    exit_reason: str | None = Field(default=None, max_length=160)
+    exit_at: AwareDatetime | None = None
+    interrupted: bool = False
+    sensor_series: dict | None = None
+
+    @field_validator("sensor_series", mode="before")
+    @classmethod
+    def _clean_sensor_series(cls, v: object) -> dict | None:
+        return clean_sensor_series(v)
 
 
 class SleepSyncIn(BaseModel):

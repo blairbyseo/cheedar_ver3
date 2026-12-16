@@ -55,6 +55,83 @@ public class SleepRulesTest {
         return NightSummary.compute("s", night, Collections.emptyList(), sensors, pickups, false, SEOUL);
     }
 
+    private NightSummary.Empty empty() {
+        assertNull(result());
+        return NightSummary.explainEmpty(night, sensors, pickups, 0L, SEOUL);
+    }
+
+    @Test
+    public void emptyNight_tellsWhyThereIsNoResult() {
+        assertEquals("no_epochs", empty().reason);
+
+        // 폰을 쓰는 사이사이 30분만 잰 밤
+        use(300);
+        quiet(30, 100);
+        NightSummary.Empty shortNight = empty();
+        assertEquals("short_measure", shortNight.reason);
+        assertEquals(30, shortNight.measuredMinutes);
+    }
+
+    @Test
+    public void emptyNight_awakeWhenPhoneWasInHand() {
+        // 100분은 가만히, 90분은 손에 듦 — 잰 시간은 2시간이 넘지만 잠 후보는 2시간 미만
+        quiet(100, 100);
+        rec(90, Epoch.DEEP, false, 0, 400, 2000, 30);
+        assertEquals("awake", empty().reason);
+    }
+
+    @Test
+    public void emptyNight_splitWhenEveryStretchIsShort() {
+        // 1시간 30분 자고 10분 폰 사용을 세 번 — 잠 후보는 4시간 반이지만 구간이 모두 2시간 미만
+        for (int i = 0; i < 3; i++) {
+            quiet(90, 100);
+            use(10);
+        }
+        NightSummary.Empty e = empty();
+        assertEquals("split", e.reason);
+        assertTrue(e.candidateMinutes >= 240);
+    }
+
+    @Test
+    public void emptyNight_stoppedWhenTheAppWasDeadForHours() {
+        // 02:16 까지 폰을 쓰고 1시간 잔 뒤 앱이 꺼짐 → 5시간 뒤 앱을 열어 이어 잼(12/15 실제 사례 모양)
+        use(316);
+        quiet(60, 100);
+        long died = t;
+        t += 5 * 3600_000L;
+        use(10);
+        quiet(60, 100);
+        NightSummary.Empty e = empty();
+        assertEquals("stopped", e.reason);
+        assertEquals(died, e.gapStartMs);
+        assertTrue(e.gapMinutes >= 300 && e.gapMinutes <= 301);
+    }
+
+    @Test
+    public void emptyNight_stoppedUntilTheEndOfTheNight() {
+        quiet(60, 100);
+        NightSummary.Empty e = NightSummary.explainEmpty(night, sensors, pickups, t + 8 * 3600_000L, SEOUL);
+        assertEquals("stopped", e.reason);
+        assertEquals(480, e.gapMinutes);
+        // 앱이 꺼진 게 아니면 마지막 칸 뒤는 빈틈으로 안 본다
+        assertEquals(0, empty().gapMinutes);
+    }
+
+    @Test
+    public void exitLog_picksTheFirstExitAroundTheGap() {
+        List<ExitLog.Exit> exits = java.util.Arrays.asList(
+            new ExitLog.Exit(5_000_000L, "other"), new ExitLog.Exit(1_980_000L, "low_memory"), new ExitLog.Exit(100_000L, "crash"));
+        assertEquals("low_memory", ExitLog.nearest(exits, 2_000_000L, 4_000_000L).reason);
+        // 빈틈이 끝난 뒤(낮)에 꺼진 건 이유로 적지 않는다
+        assertNull(ExitLog.nearest(exits, 3_000_000L, 4_000_000L));
+    }
+
+    @Test
+    public void emptyNight_dayIsTheWakingDay() {
+        assertEquals("2026-11-09", NightSummary.nightDay(NINE_PM, SEOUL));
+        assertEquals("2026-11-09", NightSummary.nightDay(NINE_PM + 5 * 3600_000L, SEOUL));
+    }
+
     @Test
     public void phoneInHandIsAwakeEvenWhenQuiet() {
         // 조용한 방에서 3시간 폰을 손에 들고(세워짐·흔들림) 있다가 → 내려놓고 4시간 잠

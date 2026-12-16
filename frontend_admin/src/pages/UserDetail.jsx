@@ -1,4 +1,4 @@
-import { AlertTriangle, ArrowLeft, UserX } from "lucide-react";
+import { AlertTriangle, ArrowLeft, Download, UserX } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 
@@ -341,6 +341,7 @@ const SLEEP_SOURCE_LABELS = {
   healthkit: "HealthKit",
 };
 const HEALTH_RANGES = [7, 30, 90];
+const SLEEP_RAW_DAYS = 3; // 원자료 내려받기 범위(오늘 포함)
 const SLEEP_SHORT_MIN = 180; // 3시간 미만 — 측정이 중간에 끊겼을 가능성
 const SLEEP_LONG_MIN = 720; // 12시간 초과 — 깨어 있던 시간이 잠으로 잡혔을 가능성
 
@@ -371,6 +372,28 @@ function HealthTab({ userId }) {
   const [error, setError] = useState("");
 
   const [reference, setReference] = useState(null);
+  const [downloading, setDownloading] = useState(false);
+  const [downloadError, setDownloadError] = useState("");
+
+  async function downloadSleepRaw() {
+    setDownloading(true);
+    setDownloadError("");
+    try {
+      const { blob, filename } = await api.exportSleepRaw(userId, { days: SLEEP_RAW_DAYS });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+    } catch (e) {
+      setDownloadError(e.message);
+    } finally {
+      setDownloading(false);
+    }
+  }
 
   useEffect(() => {
     setData(null);
@@ -405,7 +428,12 @@ function HealthTab({ userId }) {
               : "없음"}
           </span>
         )}
+        <button className="btn-ghost btn-export" onClick={downloadSleepRaw} disabled={downloading}>
+          <Download size={15} />
+          {downloading ? "만드는 중…" : `최근 ${SLEEP_RAW_DAYS}일 수면 원자료 받기`}
+        </button>
       </div>
+      {downloadError && <p className="error-banner">{downloadError}</p>}
 
       {!data ? (
         <p className="muted">불러오는 중…</p>

@@ -9,6 +9,7 @@ import java.io.FileOutputStream;
 import java.io.FileReader;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -28,7 +29,9 @@ import org.json.JSONObject;
  *   무호흡·저호흡 의심 사건도 같은 파일에 "E,가운데시각ms,종류,길이ms" 줄로 덧붙인다(2026-11-27).
  *   밝기·움직임 센서 값도 같은 파일에 "S,칸끝시각ms,…" 줄로 덧붙인다(2026-11-30, SensorEpoch).
  *   엎어 둔 폰을 집은 순간의 밝기는 "P,집은시각ms,3초최대밝기" 줄(2026-12-06, PickupLight).
- * - 측정이 끝나면 바로 요약(NightSummary)을 만들어 '보낼 결과' 목록에 넣고 기록 파일은 지운다.
+ * - 측정이 끝나면 바로 요약(NightSummary)을 만들어 '보낼 결과' 목록에 넣는다. 기록 파일은
+ *   noBackupFilesDir/sleep(구글 백업 제외)으로 옮겨 30일만 두고 지운다(2026-12-16).
+ * - 결과가 없는 밤은 이유를 '결과 없는 밤' 목록에 넣고, 보낼 때 기록 파일에서 30초 값을 꺼내 함께 보낸다.
  *   서버에 보내고 나면 markUploaded 로 목록에서 뺀다.
  *
  * 모든 메서드는 synchronized — 녹음 스레드와 플러그인 스레드가 동시에 부를 수 있다.
@@ -42,6 +45,12 @@ public final class SleepSessionStore {
     private static final String K_EPOCHS = "epoch_count";
     private static final String K_PENDING = "pending";
     private static final int MAX_PENDING = 14;
+    /** 결과가 없는 밤 목록(이유만). 화면이 쓰는 K_PENDING 과 섞지 않는다 — 화면은 수면 결과로 알고 보낸다. */
+    private static final String K_EMPTY = "empty_nights";
+    /** 끊겨서 하룻밤에 여러 번 나뉠 수 있어 30일치보다 넉넉히 둔다. */
+    private static final int MAX_EMPTY = 60;
+    /** 서버가 최근 31일 안의 밤만 받으므로(_MAX_BACKFILL_DAYS) 그보다 오래 둬도 보낼 수 없다. */
+    private static final long KEEP_LOG_MS = 30L * 24 * 60 * 60_000;
     private static final String K_API_BASE = "api_base";
     /** 아침 잠금 해제 때 먼저 보낸 결과의 표시("세션|잔 분|일어난 시각") — 같은 결과를 또 보내지 않으려고. */
     private static final String K_PROVISIONAL = "provisional_mark";
@@ -199,7 +208,10 @@ public final class SleepSessionStore {
             File log = logFile(id);
             result = summarize(id, !normal);
             // 최종 결과가 '잠 없음'이면 아침에 먼저 보낸 결과가 있어도 그대로 남는다
-            if (log.exists() && !log.delete()) Log.w(TAG, "기록 파일 삭제 실패: " + log);
+            String provisional = prefs.getString(K_PROVISIONAL, null);
+            if (result == null && (provisional == null || !provisional.startsWith(id + "|"))) addEmpty(id, log, !normal);
+            archiveLog(id, log);
+            pruneOld();
             SharedPreferences.Editor ed = prefs.edit().remove(K_SESSION).remove(K_STARTED).remove(K_EPOCHS).remove(K_PROVISIONAL);
             // 끊김(마이크 문제·앱 종료)으로 끝난 건 '그 밤 끝'이 아니다 — 같은 밤에 다시 잴 수 있게 둔다
             if (normal) ed.putLong(K_LAST_FINISHED, System.currentTimeMillis());
@@ -208,7 +220,7 @@ public final class SleepSessionStore {
         FinishListener l = listener;
         if (l != null) l.onFinished(result, normal);
         // 앱을 열지 않아도 서버로 보낸다. 실패하면 남겨 두고 다음 기회(잠금 해제·앱 열기)에 보낸다
-        if (result != null) SleepUploader.uploadAsync(context, true);
+        SleepUploader.uploadAsync(context, true);
         return result;
     }
 
@@ -237,6 +249,7 @@ public final class SleepSessionStore {
      * 서비스가 살아 있으면 화면이 켜져 잠시 멈춘 것일 수 있어 건드리지 않는다.
      */
     public void recoverIfStale() {
+        pruneOld();
         if (!isActive() || SleepRecordService.isRunning()) return;
         long now = System.currentTimeMillis();
         if (now - startedAt() <= 15_000) return;
@@ -340,6 +353,103 @@ public final class SleepSessionStore {
         // 오래 못 보낸 결과가 끝없이 쌓이지 않게 최근 것만 남긴다
         while (all.length() > MAX_PENDING) all.remove(0);
         prefs.edit().putString(K_PENDING, all.toString()).commit();
+    }
+
+    // ───────── 결과가 없는 밤 ─────────
+
+    private void addEmpty(String id, File log, boolean interrupted) {
+        long started = prefs.getLong(K_STARTED, 0L);
+        long now = System.currentTimeMillis();
+        List<Epoch> epochs = readEpochs(log);
+        List<ExitLog.Exit> exits = ExitLog.between(context, started, now);
+        // 마지막 칸 뒤에 앱이 꺼졌으면 그때부터 측정 종료 시각까지도 못 잰 시간이다
+        long last = epochs.isEmpty() ? started : epochs.get(epochs.size() - 1).endMs;
+        // (측정 종료 시각이 지나 낮에 꺼진 건 그 밤과 상관없다)
+        long nightEnd = Math.min(now, SleepAuto.hardEndMs(started, ZoneId.systemDefault()));
+        long stoppedUntil = ExitLog.nearest(exits, last, nightEnd) == null ? 0L : nightEnd;
+        NightSummary.Empty e = NightSummary.explainEmpty(epochs, readSensors(log), readPickups(log), stoppedUntil, ZoneId.systemDefault());
+        ExitLog.Exit exit = e.gapStartMs > 0
+            ? ExitLog.nearest(exits, e.gapStartMs, e.gapStartMs + e.gapMinutes * 60_000L)
+            : ExitLog.nearest(exits, started, nightEnd);
+        JSONArray all = emptyNights();
+        try {
+            all.put(new JSONObject()
+                .put("sessionId", id)
+                .put("day", NightSummary.nightDay(started, ZoneId.systemDefault()))
+                .put("started_at", Instant.ofEpochMilli(started).toString())
+                .put("ended_at", Instant.now().toString())
+                .put("reason", e.reason)
+                .put("measured_minutes", e.measuredMinutes)
+                .put("candidate_minutes", e.candidateMinutes)
+                .put("gap_minutes", e.gapMinutes)
+                .put("exit_reason", exit == null ? JSONObject.NULL : exit.reason)
+                .put("exit_at", exit == null ? JSONObject.NULL : Instant.ofEpochMilli(exit.atMs).toString())
+                .put("interrupted", interrupted));
+        } catch (JSONException ex) {
+            Log.w(TAG, "결과 없는 밤 기록 실패", ex);
+            return;
+        }
+        while (all.length() > MAX_EMPTY) all.remove(0);
+        prefs.edit().putString(K_EMPTY, all.toString()).commit();
+        Log.i(TAG, "수면 결과 없음: " + e.reason + " (잰 시간 " + e.measuredMinutes + "분, 잠 후보 " + e.candidateMinutes
+            + "분, 꺼져 있던 시간 " + e.gapMinutes + "분, 앱 종료 " + (exit == null ? "기록 없음" : exit.reason) + ")");
+    }
+
+    /** 아직 서버에 못 보낸 '결과 없는 밤'. */
+    synchronized JSONArray emptyNights() {
+        try {
+            return new JSONArray(prefs.getString(K_EMPTY, "[]"));
+        } catch (JSONException e) {
+            return new JSONArray();
+        }
+    }
+
+    synchronized void removeEmpty(String sessionId) {
+        JSONArray kept = new JSONArray();
+        JSONArray all = emptyNights();
+        for (int i = 0; i < all.length(); i++) {
+            JSONObject o = all.optJSONObject(i);
+            if (o != null && !sessionId.equals(o.optString("sessionId"))) kept.put(o);
+        }
+        prefs.edit().putString(K_EMPTY, kept.toString()).commit();
+    }
+
+    /** 끝난 측정의 30초 기록 묶음. 파일이 없거나 비었으면 null. */
+    synchronized String archivedSeries(String sessionId) {
+        File log = new File(archiveDir(), sessionId + ".log");
+        return SensorEpoch.seriesJson(readEpochs(log), readSensors(log), readPickups(log));
+    }
+
+    private File archiveDir() {
+        return new File(context.getNoBackupFilesDir(), "sleep");
+    }
+
+    private void archiveLog(String id, File log) {
+        if (!log.exists()) return;
+        File dir = archiveDir();
+        boolean moved = (dir.exists() || dir.mkdirs()) && log.renameTo(new File(dir, id + ".log"));
+        if (!moved && !log.delete()) Log.w(TAG, "기록 파일 정리 실패: " + log);
+    }
+
+    /** 30일이 지난 기록 파일과 '결과 없는 밤'을 지운다. 측정 시작 시각은 세션 id("s"+시각)에 들어 있다. */
+    private synchronized void pruneOld() {
+        long oldest = System.currentTimeMillis() - KEEP_LOG_MS;
+        File[] files = archiveDir().listFiles();
+        if (files != null) {
+            for (File f : files) {
+                if (f.lastModified() < oldest && !f.delete()) Log.w(TAG, "오래된 기록 삭제 실패: " + f);
+            }
+        }
+        JSONArray all = emptyNights();
+        for (int i = 0; i < all.length(); i++) {
+            JSONObject o = all.optJSONObject(i);
+            String id = o == null ? "" : o.optString("sessionId");
+            try {
+                if (Long.parseLong(id.substring(1)) < oldest) removeEmpty(id);
+            } catch (NumberFormatException | IndexOutOfBoundsException ex) {
+                removeEmpty(id);
+            }
+        }
     }
 
     // ───────── 파일 ─────────

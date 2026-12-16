@@ -82,6 +82,21 @@ export const api = {
   // 건강 데이터 수집 현황 — 날짜별·출처별 + 회원별 마지막 수신
   healthOverview: ({ days } = {}) => request(`/admin/health/overview${qs({ days })}`),
   userHealth: (id, { days } = {}) => request(`/admin/users/${id}/health${qs({ days })}`),
+  // 최근 days일 수면 원자료(30초 기록) 엑셀 — 관리자 전용
+  exportSleepRaw: async (id, { days }) => {
+    const res = await fetch(`/api/admin/users/${id}/sleep-raw${qs({ days })}`, {
+      credentials: "include",
+      cache: "no-store",
+    });
+    const type = res.headers.get("content-type") || "";
+    // CloudFront 가 404 를 index.html(200)로 바꿔 보내므로 엑셀이 맞는지 본다
+    if (!res.ok || !type.includes("spreadsheetml")) {
+      const data = await res.json().catch(() => ({}));
+      throw new Error(data.detail || `최근 ${days}일 동안 받은 수면 기록이 없거나 내려받지 못했어요.`);
+    }
+    const match = (res.headers.get("Content-Disposition") || "").match(/filename="?([^"]+)"?/);
+    return { blob: await res.blob(), filename: match ? match[1] : "cheddar_sleep_raw.xlsx" };
+  },
   // 워치(건강 앱) 수면 기록 — 단계 구간 포함. 소리 측정과 비교용 참고 기록
   userReferenceSleep: (id, { days } = {}) =>
     request(`/admin/users/${id}/reference-sleep${qs({ days })}`),

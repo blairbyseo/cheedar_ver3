@@ -2,6 +2,7 @@
 
 - POST /api/health/steps  : 앱이 읽은 일별 걸음수를 올린다(같은 날은 덮어씀)
 - POST /api/health/sleep  : 앱이 조각을 합쳐 만든 하룻밤 수면을 올린다(같은 날은 덮어씀)
+- POST /api/health/sleep-empty : 측정은 했지만 결과가 없는 밤의 이유와 30초 기록(원인 확인용)
 - POST /api/health/sleep-sessions : 워치 등 건강 앱의 수면 기록을 단계 구간째 올린다(참고 보관 —
   관리자 화면에서만 보고, 회원 화면·채팅·리포트에는 쓰지 않는다)
 - GET  /api/health/status : 마지막으로 동기화된 날/값(설정 화면 표시용)
@@ -22,6 +23,7 @@ from app.core.database import get_db
 from app.core.deps import get_current_user
 from app.models.daily_sleep import DailySleep
 from app.models.daily_steps import DailySteps
+from app.models.sleep_empty_night import SleepEmptyNight
 from app.models.sleep_reference import SleepReferenceSession
 from app.models.step_reference import StepReferenceDay
 from app.models.user import User
@@ -29,6 +31,7 @@ from app.schemas.health import (
     HealthGreetingOut,
     SLEEP_DETAIL_FIELDS,
     HealthStatusOut,
+    SleepEmptyNightIn,
     SleepReferenceSyncIn,
     SleepReferenceSyncOut,
     SleepSyncIn,
@@ -146,6 +149,41 @@ def sync_sleep(
         row.sensor_series = night.sensor_series  # 밝기·움직임 기록(판정에는 안 씀). 없으면 NULL
     db.commit()
     return StepsSyncOut(saved=len(wanted), latest_day=max(wanted))
+
+
+@router.post("/sleep-empty", response_model=StepsSyncOut)
+def sync_sleep_empty(
+    payload: SleepEmptyNightIn,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> StepsSyncOut:
+    """수면 결과가 없는 밤을 따로 보관한다. daily_sleep(회원에게 보이는 수면)은 건드리지 않는다."""
+    today = kst_today()
+    if not (today - timedelta(days=_MAX_BACKFILL_DAYS) <= payload.day <= today + timedelta(days=1)):
+        return StepsSyncOut(saved=0, latest_day=None)
+
+    started_at = _as_utc(payload.started_at)
+    row = db.execute(
+        select(SleepEmptyNight).where(
+            SleepEmptyNight.user_id == current_user.id,
+            SleepEmptyNight.started_at == started_at,
+        )
+    ).scalar_one_or_none()
+    if row is None:
+        row = SleepEmptyNight(user_id=current_user.id, started_at=started_at)
+        db.add(row)
+    row.day = payload.day
+    row.ended_at = _as_utc(payload.ended_at)
+    row.reason = payload.reason
+    row.measured_minutes = payload.measured_minutes
+    row.candidate_minutes = payload.candidate_minutes
+    row.gap_minutes = payload.gap_minutes
+    row.exit_reason = payload.exit_reason
+    row.exit_at = _as_utc(payload.exit_at) if payload.exit_at else None
+    row.interrupted = payload.interrupted
+    row.sensor_series = payload.sensor_series
+    db.commit()
+    return StepsSyncOut(saved=1, latest_day=payload.day)
 
 
 _MAX_REFERENCE_SESSION = timedelta(hours=24)

@@ -13,6 +13,7 @@ from app.main import app
 from app.models.daily_sleep import DailySleep
 from app.models.daily_steps import DailySteps
 from app.models.sleep_reference import SleepReferenceSession
+from app.models.sleep_empty_night import SleepEmptyNight
 from app.models.step_reference import StepReferenceDay
 from app.models.user import User
 
@@ -38,6 +39,7 @@ def db_session():
             DailySleep.__table__,
             SleepReferenceSession.__table__,
             StepReferenceDay.__table__,
+            SleepEmptyNight.__table__,
         ],
     )
     Session = sessionmaker(bind=engine)

@@ -28,12 +28,14 @@ import org.json.JSONObject;
  * - 로그인: 화면이 쓰는 쿠키 저장소(android.webkit.CookieManager)에서 꺼낸다. 로그인이 풀렸으면(401)
  *   그대로 두고, 다음에 앱을 열 때 화면 쪽이 보낸다.
  * - 보낸 결과는 지우지 않고 '보냄' 표시만 한다 — 화면이 다음에 열릴 때 홈 카드에 보여 주고 지운다.
+ * - 결과가 없는 밤은 이유와 30초 기록을 /sleep-empty 로 따로 보낸다(2026-12-16). 원인 확인용.
  * - 실패하면 그대로 남는다. 잠금 해제 때 다시 해 보되(SleepRecordService) 10분에 한 번만.
  */
 final class SleepUploader {
 
     private static final String TAG = "SleepUploader";
     private static final String PATH = "/api/health/sleep";
+    private static final String EMPTY_PATH = "/api/health/sleep-empty";
     private static final long RETRY_GAP_MS = 10 * 60_000L;
     private static final int TIMEOUT_MS = 20_000;
     private static final long WAKE_LOCK_MS = 60_000L;
@@ -55,7 +57,8 @@ final class SleepUploader {
     static void uploadAsync(Context context, boolean force) {
         final Context app = context.getApplicationContext();
         final SleepSessionStore store = SleepSessionStore.get(app);
-        if (store.apiBase() == null || !hasUnsent(store.pendingNights())) return;
+        if (store.apiBase() == null) return;
+        if (!hasUnsent(store.pendingNights()) && store.emptyNights().length() == 0) return;
         synchronized (LOCK) {
             long now = System.currentTimeMillis();
             if (running) return;
@@ -71,7 +74,11 @@ final class SleepUploader {
                     lock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "cheddar:sleep-upload");
                     lock.acquire(WAKE_LOCK_MS);
                 }
-                upload(store);
+                try {
+                    upload(store);
+                } finally {
+                    uploadEmpty(store); // 수면 결과 전송이 실패해도 따로 시도한다
+                }
             } catch (Exception ex) {
                 Log.w(TAG, "수면 결과 전송 실패 — 다음에 다시 보냄: " + ex);
             } finally {
@@ -118,7 +125,38 @@ final class SleepUploader {
         byte[] body = new JSONObject().put("source", "phone_mic").put("nights", nights)
             .toString().getBytes(StandardCharsets.UTF_8);
 
-        String url = base + PATH;
+        int code = post(base + PATH, body);
+        if (code >= 200 && code < 300) {
+            store.markSent(ids);
+            Log.i(TAG, "수면 결과 " + nights.length() + "밤 전송");
+        } else if (code > 0) {
+            Log.w(TAG, "수면 결과 전송 실패 " + code + " — 앱을 열 때 다시 보냄");
+        }
+    }
+
+    /** 결과가 없는 밤을 한 밤씩 보낸다. 실패하면 남겨 두고 다음 기회에 다시 보낸다(30일까지). */
+    private static void uploadEmpty(SleepSessionStore store) throws IOException, JSONException {
+        JSONArray empty = store.emptyNights();
+        for (int i = 0; i < empty.length(); i++) {
+            JSONObject night = empty.optJSONObject(i);
+            if (night == null) continue;
+            String id = night.optString("sessionId");
+            night.remove("sessionId");
+            String series = store.archivedSeries(id);
+            if (series != null) night.put("sensor_series", new JSONObject(series));
+            int code = post(store.apiBase() + EMPTY_PATH, night.toString().getBytes(StandardCharsets.UTF_8));
+            if (code >= 200 && code < 300) {
+                store.removeEmpty(id);
+                Log.i(TAG, "결과 없는 밤 전송: " + night.optString("reason"));
+            } else {
+                Log.w(TAG, "결과 없는 밤 전송 실패 " + code);
+                return;
+            }
+        }
+    }
+
+    /** JSON 을 보내고 응답 코드를 돌려준다. 로그인 쿠키가 없어 보내지 않았으면 -1. */
+    private static int post(String url, byte[] body) throws IOException {
         // 앱 화면이 떠 있던 프로세스면 Capacitor 가 쿠키를 알아서 붙이고 갱신한다.
         // 서비스만 되살아난 프로세스면 그런 게 없어 직접 붙인다.
         boolean manualCookies = CookieHandler.getDefault() == null;
@@ -136,7 +174,7 @@ final class SleepUploader {
                 String cookie = cookies.getCookie(url);
                 if (cookie == null || cookie.isEmpty()) {
                     Log.i(TAG, "로그인 쿠키 없음 — 앱을 열 때 보냄");
-                    return;
+                    return -1;
                 }
                 conn.setRequestProperty("Cookie", cookie);
             }
@@ -152,12 +190,7 @@ final class SleepUploader {
                     cookies.flush();
                 }
             }
-            if (code >= 200 && code < 300) {
-                store.markSent(ids);
-                Log.i(TAG, "수면 결과 " + nights.length() + "밤 전송");
-            } else {
-                Log.w(TAG, "수면 결과 전송 실패 " + code + " — 앱을 열 때 다시 보냄");
-            }
+            return code;
         } finally {
             conn.disconnect();
         }

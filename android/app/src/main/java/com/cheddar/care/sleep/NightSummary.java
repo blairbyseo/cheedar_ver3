@@ -96,6 +96,59 @@ public final class NightSummary {
         public String wakeEndIso() { return Instant.ofEpochMilli(wakeEndMs).toString(); }
     }
 
+    /** 결과가 없는 밤의 이유와 근거 숫자 — 원인 확인용으로만 서버에 보낸다(2026-12-16). */
+    static final class Empty {
+        /** no_epochs · stopped · short_measure · awake · split (서버 models/sleep_empty_night.py 와 같은 이름). */
+        final String reason;
+        final int measuredMinutes;
+        final int candidateMinutes;
+        /** 측정이 꺼져 있던 가장 긴 빈틈(분)과 그 시작 시각(ms). 빈틈이 없으면 0. */
+        final int gapMinutes;
+        final long gapStartMs;
+
+        Empty(String reason, int measuredMinutes, int candidateMinutes, int gapMinutes, long gapStartMs) {
+            this.reason = reason;
+            this.measuredMinutes = measuredMinutes;
+            this.candidateMinutes = candidateMinutes;
+            this.gapMinutes = gapMinutes;
+            this.gapStartMs = gapStartMs;
+        }
+    }
+
+    /**
+     * compute 가 null 을 준 밤에만 부른다.
+     * 화면을 켜 둔 시간은 '깸' 칸으로 채워지므로(SleepAuto.awakeFill), 칸 사이가 비면 앱이 꺼져 못 잰 시간이다.
+     * stoppedUntilMs: 마지막 칸 뒤에 앱이 꺼진 채 밤이 끝났으면 그 끝 시각, 아니면 0.
+     */
+    static Empty explainEmpty(List<Epoch> epochs, Map<Long, SensorEpoch.Reading> readings, List<long[]> pickups,
+                              long stoppedUntilMs, ZoneId zone) {
+        if (epochs.isEmpty()) return new Empty("no_epochs", 0, 0, 0, 0L);
+        long gap = 0L, gapStart = 0L;
+        for (int i = 1; i <= epochs.size(); i++) {
+            long from = epochs.get(i - 1).endMs;
+            long to = i < epochs.size() ? epochs.get(i).endMs : stoppedUntilMs;
+            if (to - from > STRETCH_BREAK_MS && to - from > gap) {
+                gap = to - from;
+                gapStart = from;
+            }
+        }
+        int gapMin = (int) (gap / 60_000L);
+        int measured = 0;
+        for (Epoch e : epochs) if (!e.isScreenOnFill()) measured++;
+        int measuredMin = measured * EPOCH_SECONDS / 60;
+        int candidateMin = SleepRules.judge(epochs, readings, pickups, zone).candidateEpochs * EPOCH_SECONDS / 60;
+        // 빈틈이 2시간 이상이면 그 안에 기록될 만한 잠이 통째로 들어갈 수 있다 — 다른 이유보다 먼저 본다
+        String reason = gapMin >= MIN_SLEEP_MINUTES ? "stopped"
+            : measuredMin < MIN_SLEEP_MINUTES ? "short_measure"
+            : candidateMin < MIN_SLEEP_MINUTES ? "awake" : "split";
+        return new Empty(reason, measuredMin, candidateMin, gapMin, gapStart);
+    }
+
+    /** 결과가 없는 밤의 날짜(일어났을 날). 낮 12시 이후에 시작했으면 다음 날이다. */
+    static String nightDay(long startedMs, ZoneId zone) {
+        return Instant.ofEpochMilli(startedMs).atZone(zone).plusHours(12).toLocalDate().toString();
+    }
+
     private NightSummary() {}
 
     /** 앞뒤 5칸 중앙값. 칸이 5개 미만이면 그대로. */
