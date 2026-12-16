@@ -4,7 +4,7 @@
 - 참여율: 아이디 · 닉네임 · XP (높은 순)
 - 건강 데이터: 걸음·수면 요약 (건강 기록이 있는 회원만, 출처 열은 넣지 않음)
 - 수면 기록: 하룻밤 = 한 줄, 지난 밤 전부 (DB 에 쌓인 것을 매번 통째로 다시 씀)
-- 시트4(수면 30초 기록): 30초 = 한 줄, 누적. 바뀐 밤만 주고받는다(/sleep-raw, 2026-12-16)
+- 시트4(수면 30초 판정): 한 사람의 하룻밤 = 한 줄, 30초 판정을 가로로. 누적, 바뀐 밤만 주고받는다(/sleep-raw)
 
 보안: 관리자 로그인 대신 비밀 토큰(X-Sync-Token)으로 연다. 토큰은 시트 편집자에게 보일 수
 있으므로, 이 주소는 **시트에 이미 보이는 값만** 돌려준다(이메일·채팅·설문 등은 절대 넣지 않는다).
@@ -260,22 +260,22 @@ def sheet_sync(
 
 
 # -- 시트4: 수면 30초 기록 (누적) ---------------------------------------------------
-# 시트가 매번 20만 줄을 다시 받지 않게, 목록(밤마다 버전)을 먼저 보고 바뀐 밤만 받아 간다.
+# 한 사람의 하룻밤 = 한 줄. 밤 9시부터 오전 11시까지 30초 칸마다 그 순간의 판정을 가로로 적는다
+# (모든 줄이 같은 시각 칸 → 위아래로 비교). 판정만 넣는다 — 밝기·움직임 숫자는 관리자 엑셀(사용자 결정).
+# 시트가 매번 전부 다시 받지 않게, 목록(밤마다 버전)을 먼저 보고 바뀐 밤만 받아 간다.
 # 밤 하나 = (아이디, 일어난 날). 결과가 없는 밤의 기록도 같은 날로 합친다.
-# 관리자 엑셀과 같은 항목 — 소리·숨 항목과 폰 집은 순간은 넣지 않는다(사용자 결정).
 
-SLEEP_RAW_HEADER = [
-    "아이디",
-    "날짜(일어난 날)",
-    "시각(30초 칸의 끝)",
-    "그 순간의 판정",
-    "밝기(럭스)",
-    "움직임 평균(mm/s²)",
-    "움직임 최대(mm/s²)",
-    "폰 자세(+100 화면 위, -100 엎음)",
+RAW_START_HOUR = 21  # 전날 밤 9시
+RAW_SLOTS = 14 * 120  # 오전 11시까지 30초 칸 (1,680칸)
+SLEEP_RAW_HEADER = ["아이디", "날짜(일어난 날)"] + [
+    (datetime(2000, 1, 1, RAW_START_HOUR) + timedelta(seconds=30 * i)).strftime(
+        "%H:%M" if i % 2 == 0 else "%H:%M:%S"
+    )
+    for i in range(RAW_SLOTS)
 ]
 SLEEP_RAW_MAX_NIGHTS = 40  # 한 번에 받아 갈 수 있는 밤 수
-_PHASES = {-1: "화면 켜짐(안 잼)", 0: "깸", 1: "얕은 잠", 2: "깊은 잠", 3: "렘"}
+# 한 글자 — 시트에서 칸을 좁게 두고 색으로 본다
+_PHASES = {-1: "켜", 0: "깸", 1: "얕", 2: "깊", 3: "렘"}
 
 
 def _raw_nights(db: Session, pairs: list[tuple[int, DateType]] | None = None, with_series: bool = False):
@@ -339,7 +339,7 @@ def sleep_raw_rows(
     x_sync_token: str | None = Header(default=None),
     db: Session = Depends(get_db),
 ) -> dict:
-    """요청한 밤들의 30초 기록 행. 시각은 한국 시간."""
+    """요청한 밤들의 한 줄씩. 칸 i = (일어난 날 전날 21:00 KST) + 30초 × i 에 가장 가까운 기록."""
     _check_token(x_sync_token)
     pairs = list({(n.uid, n.day) for n in body.nights})
     found = _raw_nights(db, pairs, with_series=True)
@@ -350,35 +350,25 @@ def sleep_raw_rows(
         if not rows:  # 그사이 지워진 밤(탈퇴 등) — 시트가 목록에서 뺀다
             continue
         label = users[n.uid]
-        epochs = []
-        for r in rows:
+        base = datetime(n.day.year, n.day.month, n.day.day, RAW_START_HOUR, tzinfo=KST) - timedelta(days=1)
+        base_ms = int(base.timestamp() * 1000)
+        cells = [""] * RAW_SLOTS
+        # 결과 없는 밤 조각을 먼저, 결과 있는 밤을 나중에 — 겹치면 결과 있는 밤이 이긴다
+        for r in sorted(rows, key=lambda r: isinstance(r, DailySleep)):
             series = r.sensor_series
             if not isinstance(series, dict) or not series.get("t"):
                 continue
             start = series["start_ms"]
-            # 예전 형식(v1)에는 움직임 최대·폰 자세가 없다 → 빈칸
-            cols = [series.get(k) or [] for k in ("lux", "move", "peak", "face")]
             phases = series.get("phase") or []
             for i, t in enumerate(series["t"]):
-                ms = start + t * 1000
-                epochs.append(
-                    (
-                        ms,
-                        [
-                            label,
-                            n.day.isoformat(),
-                            datetime.fromtimestamp(ms / 1000, KST).strftime("%Y-%m-%d %H:%M:%S"),
-                            _PHASES.get(phases[i], "") if i < len(phases) else "",
-                        ]
-                        + ["" if i >= len(c) or c[i] is None else c[i] for c in cols],
-                    )
-                )
-        epochs.sort(key=lambda e: e[0])
+                slot = round((start + t * 1000 - base_ms) / 30000)
+                if 0 <= slot < RAW_SLOTS and i < len(phases):
+                    cells[slot] = _PHASES.get(phases[i], "")
         out.append(
             {
                 "key": f"{label}|{n.day.isoformat()}",
                 "ver": _version(rows),
-                "rows": [row for _, row in epochs],
+                "rows": [[label, n.day.isoformat()] + cells],
             }
         )
     return {"nights": out}

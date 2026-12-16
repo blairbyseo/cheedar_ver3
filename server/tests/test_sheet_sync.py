@@ -1,5 +1,5 @@
 """구글시트 동기화 주소(/api/sheet-sync) 테스트."""
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 
 import pytest
 from fastapi.testclient import TestClient
@@ -221,7 +221,7 @@ def raw(ctx):
             DailySleep(user_id=bob.id, day=date(2026, 11, 25), asleep_minutes=300, source="phone_mic",
                        sensor_series=JSON_NULL),
             DailySleep(user_id=bob.id, day=date(2026, 11, 26), asleep_minutes=300, source="phone_mic",
-                       sensor_series={"v": 1, "start_ms": int(night.timestamp() * 1000), "t": [0],
+                       sensor_series={"v": 1, "start_ms": int((night - timedelta(days=1)).timestamp() * 1000), "t": [0],
                                       "phase": [2], "lux": [3], "move": [4]}),
             DailySleep(user_id=gone.id, day=date(2026, 11, 27), asleep_minutes=300, source="phone_mic",
                        sensor_series=_series(int(night.timestamp() * 1000))),
@@ -235,14 +235,17 @@ def test_sleep_raw_list_has_versions_and_skips_deleted_or_empty(raw):
     client, alice, bob = raw
     assert client.get("/api/sheet-sync/sleep-raw").status_code == 401
     data = client.get("/api/sheet-sync/sleep-raw", headers={"X-Sync-Token": TOKEN}).json()
-    assert data["header"][:4] == ["아이디", "날짜(일어난 날)", "시각(30초 칸의 끝)", "그 순간의 판정"]
+    header = data["header"]
+    # 밤 9시부터 오전 11시까지 30초 칸
+    assert header[:5] == ["아이디", "날짜(일어난 날)", "21:00", "21:00:30", "21:01"]
+    assert len(header) == 2 + 1680 and header[-1] == "10:59:30"
     # 30초 기록이 없는 밤(alice 11/26, bob 11/25 의 JSON null)과 탈퇴 회원은 없다
     assert [(n["key"], n["uid"]) for n in data["nights"]] == [
         ("bob|2026-11-26", bob.id), ("alice|2026-11-27", alice.id), ("bob|2026-11-27", bob.id)]
     assert all(n["ver"] for n in data["nights"])
 
 
-def test_sleep_raw_rows_merge_nights_without_sound_or_pickups(raw):
+def test_sleep_raw_rows_one_row_per_night_with_phases_across(raw):
     client, alice, _ = raw
     res = client.post(
         "/api/sheet-sync/sleep-raw", headers={"X-Sync-Token": TOKEN},
@@ -250,16 +253,18 @@ def test_sleep_raw_rows_merge_nights_without_sound_or_pickups(raw):
     )
     nights = res.json()["nights"]
     assert len(nights) == 1  # 탈퇴 회원 밤은 빠진다
-    rows = nights[0]["rows"]
     assert nights[0]["key"] == "alice|2026-11-27"
-    # 결과 없는 앞부분(23:00) + 결과 있는 밤(00:00, 00:00:30) 시간순
-    assert [r[2] for r in rows] == ["2026-11-26 23:00:00", "2026-11-27 00:00:00", "2026-11-27 00:00:30"]
-    assert rows[2] == ["alice", "2026-11-27", "2026-11-27 00:00:30", "깊은 잠", 5, 8, 25, -100]
-    assert rows[1][4:] == ["", "", "", ""]
-    assert all(len(r) == 8 for r in rows)
+    [row] = nights[0]["rows"]
+    assert row[:2] == ["alice", "2026-11-27"] and len(row) == 2 + 1680
+    cells = row[2:]
+    # 23:00 = 21:00 부터 240칸(결과 없는 앞부분), 00:00 = 360칸, 00:00:30 = 361칸
+    assert (cells[240], cells[360], cells[361]) == ("켜", "켜", "깊")
+    assert sum(1 for c in cells if c) == 3
+    # 판정 글자만 — 밝기·움직임 숫자는 없다
+    assert set(cells) <= {"", "켜", "깸", "얕", "깊", "렘"}
 
 
-def test_sleep_raw_rows_old_format_leaves_missing_columns_blank(raw):
+def test_sleep_raw_rows_old_format_and_empty_series(raw):
     client, _, bob = raw
     res = client.post(
         "/api/sheet-sync/sleep-raw", headers={"X-Sync-Token": TOKEN},
@@ -268,7 +273,7 @@ def test_sleep_raw_rows_old_format_leaves_missing_columns_blank(raw):
     assert res.status_code == 200
     nights = res.json()["nights"]
     assert [n["key"] for n in nights] == ["bob|2026-11-26"]
-    assert nights[0]["rows"][0][3:] == ["깊은 잠", 3, 4, "", ""]
+    assert nights[0]["rows"][0][2 + 360] == "깊"
 
 
 def test_sleep_raw_rows_limit(raw):
