@@ -2,6 +2,7 @@
 
 본인이 요청하면 그대로 전달할 수 있게 파일 안에는 아이디·닉네임을 넣지 않는다.
 칸의 단위는 schemas/health.py 의 sensor_series 설명을 따른다.
+소리·숨 항목과 폰을 집은 순간은 저장돼 있지만 파일에는 넣지 않는다(사용자 결정).
 """
 
 import io
@@ -35,15 +36,9 @@ _SUMMARY = [
 _EPOCHS = [
     ("날짜(일어난 날)", 16), ("시각(30초 칸의 끝)", 20), ("그 순간의 판정", 18), ("밝기(럭스)", 12),
     ("움직임 평균(mm/s²)", 20), ("움직임 최대(mm/s²)", 20), ("폰 자세(+100 화면 위, -100 엎음)", 32),
-    ("소리 크기(×100만)", 18), ("소리 크기 변동(×100만)", 22), ("말소리 비율(%)", 15), ("숨 주기(초)", 12),
-    ("숨 간격 변동", 14),
 ]
-_PICKUPS = [("날짜(일어난 날)", 16), ("집은 시각", 20), ("집은 뒤 3초 동안 최대 밝기(럭스)", 34)]
-# 30초 기록의 (키, 나누는 값) — _EPOCHS 의 네 번째 열부터 같은 순서
-_EPOCH_KEYS = [
-    ("lux", 1), ("move", 1), ("peak", 1), ("face", 1), ("rms", 1), ("rms_sd", 1),
-    ("speech", 10), ("breath_ms", 1000), ("breath_cv", 1000),
-]
+# _EPOCHS 의 네 번째 열부터 같은 순서
+_EPOCH_KEYS = ["lux", "move", "peak", "face"]
 
 
 def _kst(value: datetime | None) -> datetime | None:
@@ -78,17 +73,13 @@ def _sheet(wb: Workbook, title: str, columns: list[tuple[str, int]]):
     return ws
 
 
-def _add_series(epochs, pickups, day: DateType, series: dict) -> None:
+def _add_series(epochs, day: DateType, series: dict) -> None:
     start = series["start_ms"]
     for i, t in enumerate(series["t"]):
-        row = [day, _from_ms(start + t * 1000), _PHASES.get(series["phase"][i])]
-        for key, div in _EPOCH_KEYS:
-            values = series.get(key)  # v1 기록에는 소리 항목이 없다
-            value = values[i] if values else None
-            row.append(value / div if value is not None and div != 1 else value)
-        epochs.append(row)
-    for sec, lux in series.get("pick") or []:
-        pickups.append([day, _from_ms(start + sec * 1000), lux])
+        epochs.append(
+            [day, _from_ms(start + t * 1000), _PHASES.get(series["phase"][i])]
+            + [series[key][i] for key in _EPOCH_KEYS]
+        )
 
 
 def build_sleep_raw_xlsx(
@@ -99,7 +90,6 @@ def build_sleep_raw_xlsx(
     guide.title = "설명"
     summary = _sheet(wb, "하룻밤 요약", _SUMMARY)
     epochs = _sheet(wb, "30초 기록", _EPOCHS)
-    pickups = _sheet(wb, "폰 집은 순간", _PICKUPS)
 
     for n in sorted(nights, key=lambda n: n.day):
         series = n.sensor_series
@@ -110,7 +100,7 @@ def build_sleep_raw_xlsx(
             n.breathing_detected_pct, n.apnea_count, n.hypopnea_count, "있음" if series else "없음",
         ])
         if series:
-            _add_series(epochs, pickups, n.day, series)
+            _add_series(epochs, n.day, series)
     for e in sorted(empties, key=lambda e: e.started_at):
         summary.append(
             [e.day, "없음"] + [None] * 13
@@ -118,9 +108,9 @@ def build_sleep_raw_xlsx(
                e.measured_minutes, e.gap_minutes, _plain(e.exit_reason), _kst(e.exit_at)]
         )
         if e.sensor_series:
-            _add_series(epochs, pickups, e.day, e.sensor_series)
+            _add_series(epochs, e.day, e.sensor_series)
 
-    for ws in (summary, epochs, pickups):
+    for ws in (summary, epochs):
         ws.auto_filter.ref = ws.dimensions
         for row in ws.iter_rows(min_row=2):
             for cell in row:
@@ -139,15 +129,11 @@ def build_sleep_raw_xlsx(
         (None, None),
         ("하룻밤 요약", "밤마다 한 줄. 수면 결과가 나오지 않은 밤은 '결과'가 '없음'이고 이유가 적혀 있습니다."),
         ("30초 기록", "측정하는 동안 30초마다 한 줄. 휴대폰이 잰 값입니다."),
-        ("폰 집은 순간", "엎어 둔 휴대폰을 집은 시각. 없는 밤도 있습니다."),
         (None, None),
         ("그 순간의 판정", "30초마다 소리로 판정한 값입니다. 요약은 앞뒤 흐름을 보고 다시 정리한 값이라 이 열을 더해도 요약과 같지 않습니다."),
         ("화면 켜짐(안 잼)", "휴대폰을 쓰는 동안은 재지 않아 나머지 칸이 비어 있습니다."),
         ("움직임", "휴대폰이 흔들린 정도. 클수록 많이 움직인 것입니다."),
         ("폰 자세", "+100은 화면이 위, -100은 엎어 놓은 상태, 0은 세워 둔 상태입니다."),
-        ("소리 크기·변동", "서로 비교하는 용도의 숫자이며 데시벨이 아닙니다. 녹음 파일은 저장하지 않습니다."),
-        ("말소리 비율", "말소리가 있을 만한 소리 대역의 비율. 실제 대화를 뜻하지는 않습니다."),
-        ("숨 주기·간격 변동", "소리에서 찾은 숨 한 번의 길이와 고르지 않은 정도. 못 찾으면 비어 있습니다."),
         (None, None),
         ("주의", "수면 단계, 호흡수, 숨 멈춤·얕아짐 의심 횟수는 휴대폰으로 추정한 값이며 정확도가 검증되지 않았습니다. 의학적 진단으로 볼 수 없습니다."),
     ]:

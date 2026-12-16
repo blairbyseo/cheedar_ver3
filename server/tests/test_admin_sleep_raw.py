@@ -71,8 +71,10 @@ def test_recent_three_days_only_this_user(ctx):
     epochs = list(wb["30초 기록"].iter_rows(min_row=2, values_only=True))
     assert len(epochs) == 4
     assert epochs[1][1:] == (
-        today.replace(tzinfo=None) + timedelta(seconds=30), "깊은 잠", 5, 8, 25, -100, 407, 565, 2.5, 3.5, 0.12)
-    assert wb["폰 집은 순간"].max_row == 3
+        today.replace(tzinfo=None) + timedelta(seconds=30), "깊은 잠", 5, 8, 25, -100)
+    assert wb.sheetnames == ["설명", "하룻밤 요약", "30초 기록"]
+    # 소리·숨 항목은 파일에 넣지 않는다
+    assert not any("소리" in h or "숨" in h for h in [c.value for c in wb["30초 기록"][1]])
     gone = today - timedelta(days=2)
     assert wb["설명"]["B3"].value == f"{gone.month}/{gone.day}"
 
