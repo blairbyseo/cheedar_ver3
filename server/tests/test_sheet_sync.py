@@ -281,3 +281,56 @@ def test_sleep_raw_rows_limit(raw):
     many = [{"uid": alice.id, "day": "2026-11-27"}] * 41
     res = client.post("/api/sheet-sync/sleep-raw", headers={"X-Sync-Token": TOKEN}, json={"nights": many})
     assert res.status_code == 422
+
+
+def test_sleep_check_lists_only_answered_nights(ctx):
+    s = app.dependency_overrides[get_db]()
+    alice = s.query(User).filter_by(user_id="alice").one()
+    bob = s.query(User).filter_by(user_id="bob").one()
+    gone = s.query(User).filter_by(user_id="deleted#3").one()
+    # alice 11/27 — 고침: 앱 23:30~06:30(420분) → 회원 23:00~07:00(480분)
+    edited = s.query(DailySleep).filter_by(user_id=alice.id, day=date(2026, 11, 27)).one()
+    edited.app_bed_start, edited.app_wake_end, edited.app_asleep_minutes = (
+        edited.bed_start, edited.wake_end, edited.asleep_minutes,
+    )
+    edited.bed_start = datetime(2026, 11, 26, 14, 0, tzinfo=timezone.utc)
+    edited.wake_end = datetime(2026, 11, 26, 22, 0, tzinfo=timezone.utc)
+    edited.asleep_minutes = 480
+    edited.edited_at = datetime(2026, 11, 27, 0, 10, tzinfo=timezone.utc)  # KST 09:10
+    # bob 11/27 — 맞음
+    s.add_all([
+        DailySleep(
+            user_id=bob.id, day=date(2026, 11, 27), asleep_minutes=400, source="phone_mic",
+            bed_start=datetime(2026, 11, 26, 15, 0, tzinfo=timezone.utc),
+            wake_end=datetime(2026, 11, 26, 22, 0, tzinfo=timezone.utc),
+            confirmed_at=datetime(2026, 11, 27, 0, 5, tzinfo=timezone.utc),
+        ),
+        DailySleep(  # 탈퇴 회원은 빠진다
+            user_id=gone.id, day=date(2026, 11, 27), asleep_minutes=300, source="phone_mic",
+            confirmed_at=datetime(2026, 11, 27, 0, 5, tzinfo=timezone.utc),
+        ),
+    ])
+    s.commit()
+
+    data = ctx.get("/api/sheet-sync", headers={"X-Sync-Token": TOKEN}).json()
+    header, *rows = data["sleep_check"]
+    nights = {r[1]: dict(zip(header, r)) for r in rows}
+    assert set(nights) == {"alice", "bob"}  # 답하지 않은 alice 11/26 밤은 없다
+
+    a = nights["alice"]
+    assert a["회원 응답"] == "고침"
+    assert a["응답 시각"] == "2026-11-27 09:10"
+    assert (a["앱이 잰 잠든 시각"], a["앱이 잰 수면시간(분)"]) == ("2026-11-26 23:30", 420)
+    assert (a["회원 기준 잠든 시각"], a["회원 기준 수면시간(분)"]) == ("2026-11-26 23:00", 480)
+    assert (a["잠든 시각 차이(분)"], a["일어난 시각 차이(분)"], a["수면시간 차이(분)"]) == (-30, 30, 60)
+
+    b = nights["bob"]
+    assert b["회원 응답"] == "맞음"
+    assert b["앱이 잰 잠든 시각"] == b["회원 기준 잠든 시각"] == "2026-11-27 00:00"
+    assert (b["잠든 시각 차이(분)"], b["수면시간 차이(분)"]) == (0, 0)
+
+
+def test_sleep_check_header_only_when_nobody_answered(ctx):
+    data = ctx.get("/api/sheet-sync", headers={"X-Sync-Token": TOKEN}).json()
+    assert len(data["sleep_check"]) == 1
+    assert data["sleep_check"][0][3] == "회원 응답"

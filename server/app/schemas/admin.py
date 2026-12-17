@@ -177,6 +177,12 @@ class AdminHealthDay(BaseModel):
     wake_end: datetime | None = None      # 일어난 시각
     sleep_source: str | None = None       # phone_mic | health_connect | healthkit
     sleep_updated_at: datetime | None = None
+    # 회원 응답(2026-12-17): "edited"(시각을 고침) | "confirmed"("맞아요") | None(답 없음)
+    # 고친 밤이면 위 잔 시간·시각은 회원 값이고, 앱이 잰 원래 값은 아래 app_* 에 있다
+    sleep_check: str | None = None
+    app_asleep_minutes: int | None = None
+    app_bed_start: datetime | None = None
+    app_wake_end: datetime | None = None
     # 소리 수면 측정 추가 지표(앱 1.0.18+, 추정값) — 없으면 None
     deep_minutes: int | None = None
     light_minutes: int | None = None

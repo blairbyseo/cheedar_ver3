@@ -5,6 +5,8 @@
 - 건강 데이터: 걸음·수면 요약 (건강 기록이 있는 회원만, 출처 열은 넣지 않음)
 - 수면 기록: 하룻밤 = 한 줄, 지난 밤 전부 (DB 에 쌓인 것을 매번 통째로 다시 씀)
 - 시트4(수면 30초 판정): 한 사람의 하룻밤 = 한 줄, 30초 판정을 가로로. 누적, 바뀐 밤만 주고받는다(/sleep-raw)
+- 수면확인: 회원이 아침 확인 질문에 답한 밤만 — "고침"(시각을 고침) 또는 "맞음"(앱 값이 맞다고 함).
+  앱이 잰 값과 회원 기준 값, 그 차이(분)를 나란히 둔다. 매번 통째로 다시 쓴다(2026-12-17)
 
 보안: 관리자 로그인 대신 비밀 토큰(X-Sync-Token)으로 연다. 토큰은 시트 편집자에게 보일 수
 있으므로, 이 주소는 **시트에 이미 보이는 값만** 돌려준다(이메일·채팅·설문 등은 절대 넣지 않는다).
@@ -16,7 +18,7 @@ from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, Header, HTTPException, status
 from pydantic import BaseModel, Field
-from sqlalchemy import Text, cast, select, tuple_
+from sqlalchemy import Text, cast, or_, select, tuple_
 from sqlalchemy.orm import Session, undefer
 
 from app.core.config import get_settings
@@ -34,6 +36,24 @@ SLEEP_ODD_SHORT_MIN = 180  # 3시간 미만
 SLEEP_ODD_LONG_MIN = 720  # 12시간 초과
 
 PARTICIPATION_HEADER = ["아이디", "닉네임 (카카오아이디)", "XP (참여율 높은 순)"]
+# 수면확인 시트 — 회원이 답한 밤만. 차이 = 회원 기준 − 앱이 잰 값(분, +면 회원 쪽이 늦거나 김)
+SLEEP_CHECK_HEADER = [
+    "기상일",
+    "아이디",
+    "닉네임",
+    "회원 응답",
+    "응답 시각",
+    "앱이 잰 잠든 시각",
+    "앱이 잰 일어난 시각",
+    "앱이 잰 수면시간(분)",
+    "회원 기준 잠든 시각",
+    "회원 기준 일어난 시각",
+    "회원 기준 수면시간(분)",
+    "잠든 시각 차이(분)",
+    "일어난 시각 차이(분)",
+    "수면시간 차이(분)",
+]
+
 # 건강 기록이 있는 회원이 한 명도 없을 때 시트에 남길 머리글
 _EMPTY_HEALTH_HEADER = ["아이디", "닉네임", "건강 기록 없음"]
 
@@ -113,6 +133,40 @@ def _v(row, field: str):
 
 def _round(v: float | None) -> int | str:
     return round(v) if v is not None else ""
+
+
+def _diff_minutes(member: datetime | None, app: datetime | None) -> int | str:
+    if member is None or app is None:
+        return ""
+    if member.tzinfo is None:
+        member = member.replace(tzinfo=timezone.utc)
+    if app.tzinfo is None:
+        app = app.replace(tzinfo=timezone.utc)
+    return round((member - app).total_seconds() / 60)
+
+
+def _sleep_check_row(r: DailySleep, u: User) -> list:
+    """회원이 답한 밤 한 줄. 고침이면 앱 값은 app_* 칸, 맞음이면 앱 값 = 회원 기준 값."""
+    edited = r.edited_at is not None
+    app_bed = r.app_bed_start if edited else r.bed_start
+    app_wake = r.app_wake_end if edited else r.wake_end
+    app_asleep = r.app_asleep_minutes if edited else r.asleep_minutes
+    return [
+        r.day.isoformat(),
+        u.user_id,
+        u.nickname or "",
+        "고침" if edited else "맞음",
+        _fmt_dt(r.edited_at if edited else r.confirmed_at),
+        _fmt_dt(app_bed),
+        _fmt_dt(app_wake),
+        "" if app_asleep is None else app_asleep,
+        _fmt_dt(r.bed_start),
+        _fmt_dt(r.wake_end),
+        r.asleep_minutes,
+        _diff_minutes(r.bed_start, app_bed),
+        _diff_minutes(r.wake_end, app_wake),
+        "" if app_asleep is None else r.asleep_minutes - app_asleep,
+    ]
 
 
 @router.get("")
@@ -251,9 +305,21 @@ def sheet_sync(
             ]
         )
 
+    # 수면확인 — 회원이 고치거나 "맞아요"라고 한 밤만(기상일 최신순)
+    sleep_check = [SLEEP_CHECK_HEADER]
+    for r in db.execute(
+        select(DailySleep)
+        .where(or_(DailySleep.edited_at.is_not(None), DailySleep.confirmed_at.is_not(None)))
+        .order_by(DailySleep.day.desc(), DailySleep.user_id.asc())
+    ).scalars():
+        u = by_id.get(r.user_id)
+        if u is not None:  # 탈퇴 회원 제외
+            sleep_check.append(_sleep_check_row(r, u))
+
     return {
         "updated_at": datetime.now(KST).strftime("%Y-%m-%d %H:%M"),
         "participation": participation,
+        "sleep_check": sleep_check,
         "health": [health_header or _EMPTY_HEALTH_HEADER] + health_rows,
         "sleep_log": sleep_log,
     }

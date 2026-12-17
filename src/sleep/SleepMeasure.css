@@ -1,14 +1,35 @@
-/* 홈 '수면' 카드 — 홈의 다른 카드(menu-card2)와 같은 흰 카드·그림자·모서리 */
+/* 홈 '수면' 카드 — 홈의 랭킹·포인트·채팅 카드(menu-card)와 같은 옅은 크림 그라데이션과
+   오른쪽 아래 노란 동그라미(2026-12-17 사용자 요청). 그림자·모서리도 같다. */
 .sleep-card {
   margin-top: 12px;
   padding: 16px 18px;
   border-radius: var(--radius-card);
-  background: var(--card-white);
+  background: linear-gradient(180deg, #FFFFFF 0%, #FFFCF1 100%);
   box-shadow: var(--shadow-card);
   display: flex;
   flex-direction: column;
   gap: 8px;
   text-align: left;
+  position: relative;
+  overflow: hidden;
+}
+
+.sleep-card::before {
+  content: "";
+  position: absolute;
+  width: 86px;
+  height: 86px;
+  border-radius: 50%;
+  right: -30px;
+  bottom: -30px;
+  background: rgba(242, 201, 76, 0.24);
+  pointer-events: none;
+}
+
+/* 내용은 동그라미 위로. 수정 바텀시트(sws-overlay)는 화면 전체에 떠야 하니 제외 */
+.sleep-card > :not(.sws-overlay) {
+  position: relative;
+  z-index: 1;
 }
 
 .sleep-card-head {
@@ -21,7 +42,7 @@
   margin: 0;
   font-size: 16px;
   font-weight: 800;
-  color: var(--text-main);
+  color: #333; /* menu-card h3 와 같게 */
 }
 
 .sleep-card-live {
@@ -94,3 +115,33 @@
   background: var(--primary-soft);
   color: var(--primary-strong);
 }
+
+/* 결과 옆 [수정] — 누르면 시각 고치기 바텀시트(SleepEditSheet) */
+.sleep-card-edit {
+  margin-left: auto;
+  border: none;
+  border-radius: 999px;
+  padding: 4px 12px;
+  font-size: 13px;
+  font-weight: 700;
+  background: var(--primary-soft, #FFF3C4);
+  color: #8A6A00;
+  cursor: pointer;
+}
+
+/* 아침 확인 질문 — 카드 안, 결과 아래(2026-12-17) */
+.sleep-card-ask { margin-top: 12px; padding-top: 12px; border-top: 1px dashed #EFE3BF; }
+.sleep-card-ask p { margin: 0 0 10px; font-size: 14px; font-weight: 600; color: var(--text-main); }
+.sleep-card-ask-buttons { display: flex; gap: 8px; }
+.sleep-card-ask-buttons button {
+  flex: 1;
+  min-width: 0;
+  padding: 10px 0;
+  border-radius: 12px;
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.sleep-card-ask-yes { border: 1px solid #D3D1C7; background: #fff; color: var(--text-sub); }
+.sleep-card-ask-edit { border: none; background: var(--primary-strong, #D1A916); color: #fff; }
+.sleep-card-ask-buttons button:disabled { opacity: 0.5; cursor: default; }

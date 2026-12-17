@@ -32,6 +32,7 @@ _SUMMARY = [
     ("수면 효율(%)", 13), ("호흡수(회/분)", 14), ("숨이 잡힌 비율(%)", 17), ("숨 멈춤 의심(회)", 16),
     ("숨 얕아짐 의심(회)", 18), ("30초 기록", 12), ("결과가 없는 이유", 32), ("잰 시간(분)", 12),
     ("꺼져 있던 시간(분)", 18), ("앱 종료 이유", 30), ("앱 종료 시각", 18),
+    ("회원 확인", 12), ("앱이 잰 잠든 시각", 18), ("앱이 잰 일어난 시각", 18), ("앱이 잰 잔 시간(분)", 16),
 ]
 _EPOCHS = [
     ("날짜(일어난 날)", 16), ("시각(30초 칸의 끝)", 20), ("그 순간의 판정", 18), ("밝기(럭스)", 12),
@@ -103,7 +104,11 @@ def build_sleep_raw_xlsx(
             n.day, "있음", _kst(n.bed_start), _kst(n.wake_end), n.asleep_minutes, n.deep_minutes,
             n.light_minutes, n.rem_minutes, n.awake_minutes, n.awakenings, n.sleep_efficiency, rate,
             n.breathing_detected_pct, n.apnea_count, n.hypopnea_count, "있음" if series else "없음",
-        ])
+        ] + [None] * 5 + (
+            ["고침", _kst(n.app_bed_start), _kst(n.app_wake_end), n.app_asleep_minutes]
+            if n.edited_at is not None
+            else (["맞음", None, None, None] if n.confirmed_at is not None else [None] * 4)
+        ))
         if series:
             _add_series(epochs, n.day, series)
     for e in sorted(empties, key=lambda e: e.started_at):
@@ -139,6 +144,7 @@ def build_sleep_raw_xlsx(
         ("화면 켜짐(안 잼)", "휴대폰을 쓰는 동안은 재지 않아 나머지 칸이 비어 있습니다."),
         ("움직임", "휴대폰이 흔들린 정도. 클수록 많이 움직인 것입니다."),
         ("폰 자세", "+100은 화면이 위, -100은 엎어 놓은 상태, 0은 세워 둔 상태입니다."),
+        ("회원 확인", "'고침' = 회원이 다음 날 잠든·일어난 시각을 고친 밤입니다. 잠든 시각·일어난 시각·잔 시간은 회원 값이고, 앱이 잰 원래 값은 오른쪽 '앱이 잰 …' 열에 있습니다. '맞음' = 아침 질문에 회원이 앱이 잰 시각이 맞다고 답한 밤입니다. 빈칸은 회원이 아무 답도 하지 않은 밤입니다."),
         (None, None),
         ("주의", "수면 단계, 호흡수, 숨 멈춤·얕아짐 의심 횟수는 휴대폰으로 추정한 값이며 정확도가 검증되지 않았습니다. 의학적 진단으로 볼 수 없습니다."),
     ]:

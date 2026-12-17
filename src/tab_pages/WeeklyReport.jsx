@@ -12,6 +12,7 @@
  */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import SleepWeekSheet from "../sleep/SleepWeekSheet";
+import { HEALTH_UPDATED_EVENT } from "../sleep/sleepSound";
 
 // 요일별 기록 원형의 채움 기준이 되는 주요 3끼
 const MAIN_MEALS = ["breakfast", "lunch", "dinner"];
@@ -332,6 +333,13 @@ function WeeklyReport({ onBack }) {
   // 최근 COMPARE_WEEKS주 집계(서버) — 주간 비교 그래프와 이번 주 걸음·수면 카드가 함께 쓴다.
   const [weeks, setWeeks] = useState([]);
   const [weeksState, setWeeksState] = useState("loading"); // loading | ok | error
+  // 수면 시각을 고치거나 새 수면 결과가 올라가면 걸음·수면 카드와 비교 그래프를 다시 읽는다(2026-12-17)
+  const [healthTick, setHealthTick] = useState(0);
+  useEffect(() => {
+    const bump = () => setHealthTick((n) => n + 1);
+    window.addEventListener(HEALTH_UPDATED_EVENT, bump);
+    return () => window.removeEventListener(HEALTH_UPDATED_EVENT, bump);
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -350,7 +358,7 @@ function WeeklyReport({ onBack }) {
         if (!cancelled) setWeeksState("error");
       });
     return () => { cancelled = true; };
-  }, []);
+  }, [healthTick]);
   const thisWeek = weeks.find((w) => w.weeks_ago === 0);
 
   // 이번 주 요일별 수면(카드 미니 막대용) + 열려 있는 수면 시트의 주(월요일, null 이면 닫힘)
@@ -367,7 +375,7 @@ function WeeklyReport({ onBack }) {
       .then((data) => { if (!cancelled && data) setSleepDays(data.days); })
       .catch(() => {}); // 미니 막대는 없어도 카드·시트는 동작한다
     return () => { cancelled = true; };
-  }, [hasThisWeekSleep]);
+  }, [hasThisWeekSleep, healthTick]);
 
   const dates = thisWeekDates();
   const rangeStart = dates[0];

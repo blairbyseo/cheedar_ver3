@@ -6,10 +6,13 @@
  *  - 날짜는 '일어난 날' 기준. 너무 짧게 잡힌 밤(counted=false)은 흐리게 + 평균에서 제외.
  *  - 막대를 누르면 그날 잠든·일어난 시각을 보여 준다.
  *  - 다른 건강 수치 화면처럼 숫자만 보여 주고 목표·평가 문구는 두지 않는다.
+ *  - 고칠 수 있는 밤(editable)엔 [수정] — 시트 위에 시트를 겹치지 않고 이 시트 안에서
+ *    내용만 시각 고치기(SleepTimeEditor)로 바꾼다. 저장·취소하면 다시 막대 화면(2026-12-17).
  */
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Capacitor } from "@capacitor/core";
 import { App as CapApp } from "@capacitor/app";
+import SleepTimeEditor from "./SleepTimeEditor";
 import "./SleepWeekSheet.css";
 
 const WEEKDAYS = ["월", "화", "수", "목", "금", "토", "일"];
@@ -80,6 +83,18 @@ function SleepWeekSheet({ weekStart, onClose }) {
   const [data, setData] = useState(null);
   const [state, setState] = useState("loading"); // loading | ok | error
   const [pick, setPick] = useState(null);
+  const [editing, setEditing] = useState(false);
+  const [reload, setReload] = useState(0);
+
+  // 고치는 중이면 Esc·뒤로가기는 막대 화면으로, 아니면 시트를 닫는다
+  const editingRef = useRef(false);
+  useEffect(() => {
+    editingRef.current = editing;
+  }, [editing]);
+  const closeOrBack = useCallback(() => {
+    if (editingRef.current) setEditing(false);
+    else onClose();
+  }, [onClose]);
 
   useEffect(() => {
     let cancelled = false;
@@ -91,7 +106,8 @@ function SleepWeekSheet({ weekStart, onClose }) {
       .then((body) => {
         if (cancelled) return;
         setData(body);
-        setPick(defaultPick(body.days));
+        // 고친 뒤 다시 읽을 때는 보던 날을 그대로 둔다
+        setPick((prev) => (reload > 0 && prev != null ? prev : defaultPick(body.days)));
         setState("ok");
       })
       .catch((err) => {
@@ -99,11 +115,11 @@ function SleepWeekSheet({ weekStart, onClose }) {
         if (!cancelled) setState("error");
       });
     return () => { cancelled = true; };
-  }, [start]);
+  }, [start, reload]);
 
   // 뒤에 깔린 화면이 같이 스크롤되지 않게, Esc 로도 닫히게
   useEffect(() => {
-    const onKey = (e) => { if (e.key === "Escape") onClose(); };
+    const onKey = (e) => { if (e.key === "Escape") closeOrBack(); };
     window.addEventListener("keydown", onKey);
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
@@ -111,7 +127,7 @@ function SleepWeekSheet({ weekStart, onClose }) {
       window.removeEventListener("keydown", onKey);
       document.body.style.overflow = prevOverflow;
     };
-  }, [onClose]);
+  }, [closeOrBack]);
 
   // 주를 바꾸면 새 데이터가 올 때까지 막대를 흐리게 둔다(이전 주 막대는 남겨 깜빡임 방지)
   const goWeek = (delta) => {
@@ -124,7 +140,7 @@ function SleepWeekSheet({ weekStart, onClose }) {
     if (!Capacitor.isNativePlatform()) return undefined;
     let handle = null;
     let disposed = false;
-    CapApp.addListener("backButton", () => onClose()).then((h) => {
+    CapApp.addListener("backButton", () => closeOrBack()).then((h) => {
       if (disposed) h.remove();
       else handle = h;
     });
@@ -132,7 +148,7 @@ function SleepWeekSheet({ weekStart, onClose }) {
       disposed = true;
       handle?.remove();
     };
-  }, [onClose]);
+  }, [closeOrBack]);
 
   const isThisWeek = start >= thisMonday;
   const weeksAgo = Math.round((parseDay(thisMonday) - parseDay(start)) / (7 * 24 * 3600 * 1000));
@@ -162,7 +178,7 @@ function SleepWeekSheet({ weekStart, onClose }) {
             type="button"
             className="sws-nav"
             aria-label="지난주 보기"
-            disabled={!canPrev}
+            disabled={!canPrev || editing}
             onClick={() => goWeek(-7)}
           >
             ‹
@@ -179,7 +195,7 @@ function SleepWeekSheet({ weekStart, onClose }) {
             type="button"
             className="sws-nav"
             aria-label="다음 주 보기"
-            disabled={!canNext}
+            disabled={!canNext || editing}
             onClick={() => goWeek(7)}
           >
             ›
@@ -189,7 +205,20 @@ function SleepWeekSheet({ weekStart, onClose }) {
         {state === "error" && <p className="sws-state">수면 기록을 불러오지 못했어요. 잠시 후 다시 열어 주세요.</p>}
         {state === "loading" && !data && <p className="sws-state">불러오는 중…</p>}
 
-        {data && state !== "error" && (
+        {editing && picked && (
+          <SleepTimeEditor
+            night={picked}
+            onCancel={() => setEditing(false)}
+            onSaved={(night) => {
+              // 고친 날을 바로 바꿔 보여 주고, 평균은 서버에서 다시 받는다
+              setData((prev) => prev && { ...prev, days: prev.days.map((d) => (d.day === night.day ? night : d)) });
+              setEditing(false);
+              setReload((n) => n + 1);
+            }}
+          />
+        )}
+
+        {data && state !== "error" && !editing && (
           <>
             <p className="sws-legend">
               {avg != null ? (
@@ -240,10 +269,17 @@ function SleepWeekSheet({ weekStart, onClose }) {
                   </>
                 ) : (
                   <>
-                    <p className="sws-detail-date">
-                      {dayLabel(picked.day, pick)} 아침에 일어남
-                      {!picked.counted && " · 부정확할 수 있음"}
-                    </p>
+                    <div className="sws-detail-row">
+                      <p className="sws-detail-date">
+                        {dayLabel(picked.day, pick)} 아침에 일어남
+                        {picked.edited ? " · 고침" : !picked.counted && " · 부정확할 수 있음"}
+                      </p>
+                      {picked.editable && picked.bed_start && picked.wake_end && (
+                        <button type="button" className="sws-edit" onClick={() => setEditing(true)}>
+                          수정
+                        </button>
+                      )}
+                    </div>
                     <p className="sws-detail-main">
                       {formatSleepMinutes(picked.asleep_minutes)}
                       {picked.bed_start && picked.wake_end && (

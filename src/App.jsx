@@ -184,6 +184,8 @@ function MainShell() {
   // 튜토리얼(기능 안내) — 이 기기에서 아직 안 본 사람(새 가입자·업데이트한 사람)에게 한 번.
   // 설정의 '앱 사용법 다시 보기'로도 연다. 떠 있는 동안 다른 홈 팝업은 기다린다.
   const [tourOpen, setTourOpen] = useState(shouldShowTutorial);
+  // 설정에서 다시 볼 때는 처음부터 모두, 자동으로 뜰 때는 아직 안 본 단계만(2026-12-17)
+  const [tourAll, setTourAll] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -229,7 +231,7 @@ function MainShell() {
           />
         )}
         {activeTab === "point"    && <Point />}
-        {activeTab === "settings" && <Settings onReplayTutorial={() => setTourOpen(true)} />}
+        {activeTab === "settings" && <Settings onReplayTutorial={() => { setTourAll(true); setTourOpen(true); }} />}
         {/* 랭킹 — 홈의 "랭킹" 카드에서 진입. 탭바에는 없고 자체 뒤로가기 사용 */}
         {activeTab === "ranking"  && <Ranking onBack={() => setActiveTab("home")} />}
         {/* 주간 리포트 — 홈의 "주간 피드백 리포트" 카드에서 진입. 자체 뒤로가기 사용 */}
@@ -243,7 +245,11 @@ function MainShell() {
       {!tourOpen && <HealthInvite />}
       {/* 튜토리얼 — 끝나면 위 두 팝업이 그때 자기 조건을 확인해 뜬다 */}
       {tourOpen && surveyChecked && (
-        <Tutorial setActiveTab={setActiveTab} onClose={() => setTourOpen(false)} />
+        <Tutorial
+          setActiveTab={setActiveTab}
+          all={tourAll}
+          onClose={() => { setTourOpen(false); setTourAll(false); }}
+        />
       )}
     </div>
   );

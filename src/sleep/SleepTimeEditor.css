@@ -1,0 +1,80 @@
+/* 잠든·일어난 시각 고치기(SleepTimeEditor) — 앱 기본 노란색(--primary 계열). 2026-12-17 보라→노랑 */
+.ste { padding-top: 4px; }
+
+.ste-title {
+  margin: 0 0 12px;
+  text-align: center;
+  font-size: 16px;
+  font-weight: 800;
+  color: var(--text-main);
+}
+
+.ste-wheels { display: flex; gap: 10px; }
+
+.ste-wheel-wrap { flex: 1; min-width: 0; text-align: center; }
+.ste-wheel-label { display: block; margin-bottom: 6px; font-size: 12px; color: var(--text-sub); }
+
+/* 세 칸이 보이고 가운데 칸이 고른 값 — 위아래 한 칸씩 여백을 둬 처음·끝 값도 가운데로 올 수 있게 */
+.ste-wheel {
+  position: relative;
+  height: 120px;
+  overflow-y: auto;
+  scroll-snap-type: y mandatory;
+  padding: 40px 0;
+  box-sizing: border-box;
+  border-radius: 12px;
+  background:
+    linear-gradient(var(--primary-soft, #FFF3C4), var(--primary-soft, #FFF3C4)) center / 100% 40px no-repeat,
+    #F7F6F2;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+  outline: none;
+}
+.ste-wheel::-webkit-scrollbar { display: none; }
+.ste-wheel:focus-visible { box-shadow: 0 0 0 2px var(--primary-strong, #D1A916); }
+
+.ste-wheel-item {
+  height: 40px;
+  line-height: 40px;
+  scroll-snap-align: center;
+  font-size: 17px;
+  font-variant-numeric: tabular-nums;
+  color: #B4B2A9;
+  cursor: pointer;
+}
+.ste-wheel-item.is-on { font-size: 20px; font-weight: 800; color: #6B5200; }
+
+.ste-sum { margin: 12px 0 0; text-align: center; font-size: 14px; font-weight: 700; color: #8A6A00; }
+.ste-sum.is-error { color: #C0392B; font-weight: 600; }
+.ste-app { margin: 4px 0 0; text-align: center; font-size: 12px; color: var(--text-muted); }
+.ste-error { margin: 8px 0 0; text-align: center; font-size: 13px; color: #C0392B; }
+
+.ste-buttons { display: flex; gap: 8px; margin-top: 14px; }
+.ste-btn {
+  flex: 1;
+  padding: 12px 0;
+  border: 1px solid #D3D1C7;
+  border-radius: 12px;
+  background: transparent;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--text-sub);
+  cursor: pointer;
+}
+.ste-btn-save { border: none; background: var(--primary-strong, #D1A916); color: #fff; }
+.ste-btn:disabled { opacity: 0.45; cursor: default; }
+
+.ste-reset {
+  display: block;
+  margin: 10px auto 0;
+  padding: 6px 10px;
+  border: none;
+  background: transparent;
+  font-size: 13px;
+  color: var(--text-sub);
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+/* 주간 수면 시트 안에서 열 때 — 시트 제목과 붙지 않게 */
+.sws-head ~ .ste { margin-top: 14px; padding-top: 12px; border-top: 1px solid #EEEDE8; }

@@ -683,6 +683,18 @@ def get_user_survey_responses(
     ]
 
 
+
+def _sleep_check_fields(sl: DailySleep) -> dict:
+    """회원 응답(고침/맞음)과, 고친 밤이면 앱이 잰 원래 값."""
+    if sl.edited_at is not None:
+        return {
+            "sleep_check": "edited",
+            "app_asleep_minutes": sl.app_asleep_minutes,
+            "app_bed_start": sl.app_bed_start,
+            "app_wake_end": sl.app_wake_end,
+        }
+    return {"sleep_check": "confirmed" if sl.confirmed_at is not None else None}
+
 @router.get("/users/{user_id}/health", response_model=AdminUserHealth)
 def get_user_health(
     user_id: int,
@@ -745,6 +757,7 @@ def get_user_health(
                 wake_end=sl.wake_end if sl else None,
                 sleep_source=sl.source if sl else None,
                 sleep_updated_at=sl.updated_at if sl else None,
+                **(_sleep_check_fields(sl) if sl else {}),
                 **({f: getattr(sl, f) for f in SLEEP_DETAIL_FIELDS} if sl else {}),
             )
         )

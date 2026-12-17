@@ -184,3 +184,17 @@
   background: #AFA9EC;
 }
 .report-sleep-mini span.is-off { background: #D3D1C7; }
+
+/* 그날 상세의 [수정] — 누르면 이 시트 안에서 시각 고치기로 바뀐다(SleepTimeEditor) */
+.sws-detail-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.sws-edit {
+  flex: none;
+  border: none;
+  border-radius: 999px;
+  padding: 3px 10px;
+  font-size: 12px;
+  font-weight: 700;
+  background: #fff;
+  color: #534AB7;
+  cursor: pointer;
+}

@@ -350,6 +350,23 @@ function fmtMinutes(min) {
   return `${Math.floor(min / 60)}시간 ${min % 60}분`;
 }
 
+/** 회원 확인 칸 — 고침이면 배지 + 앱이 잰 원래 값, 맞음이면 배지만, 답이 없으면 빈칸. */
+function SleepCheck({ day }) {
+  if (day.sleep_check === "confirmed") return <span className="badge-sleep-check is-confirmed">맞음</span>;
+  if (day.sleep_check !== "edited") return null;
+  const app = `${fmtClock(day.app_bed_start)} ~ ${fmtClock(day.app_wake_end)}`;
+  return (
+    <span className="sleep-check-edited" title={`앱이 잰 값: ${app} · ${fmtMinutes(day.app_asleep_minutes)}`}>
+      <span className="badge-sleep-check is-edited">고침</span>
+      <span className="sleep-check-app">
+        앱 {app}
+        <br />
+        {fmtMinutes(day.app_asleep_minutes)}
+      </span>
+    </span>
+  );
+}
+
 function fmtClock(iso) {
   if (!iso) return "";
   return new Date(iso).toLocaleTimeString("ko-KR", {
@@ -457,6 +474,7 @@ function HealthTab({ userId }) {
                   <th className="num">잔 시간</th>
                   <th>잠든 시각</th>
                   <th>일어난 시각</th>
+                  <th title="아침 확인 질문에 회원이 답한 것 — 고침이면 왼쪽 값은 회원 값, 아래 작은 글씨가 앱이 잰 값">회원 확인</th>
                   <th>수면 출처</th>
                   <th className="num">효율</th>
                   <th className="num">깊은</th>
@@ -492,6 +510,9 @@ function HealthTab({ userId }) {
                       </td>
                       <td>{fmtClock(d.bed_start)}</td>
                       <td>{fmtClock(d.wake_end)}</td>
+                      <td>
+                        <SleepCheck day={d} />
+                      </td>
                       <td className="health-source">
                         {SLEEP_SOURCE_LABELS[d.sleep_source] || d.sleep_source || ""}
                       </td>

@@ -50,6 +50,17 @@ class DailySleep(Base):
     sensor_series: Mapped[dict | None] = mapped_column(
         JSON().with_variant(JSONB, "postgresql"), nullable=True, deferred=True
     )
+    # ── 회원이 다음 날 고친 잠든·일어난 시각(2026-12-17, alembic 0037) ──
+    # 고치면 위 asleep_minutes·bed_start·wake_end 에 회원 값을 넣고(화면·리포트·채팅이 그대로 따라감),
+    # 앱이 잰 원래 값은 아래 app_* 에 옮겨 둔다(판정 알고리즘을 고칠 정답 자료). 안 고친 밤은 모두 NULL.
+    # 고친 뒤 폰이 같은 밤을 다시 올리면 app_* 와 추가 지표만 바꾸고 회원 값은 지킨다(routers/health.py).
+    app_asleep_minutes: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    app_bed_start: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    app_wake_end: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    edited_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # 아침 확인 질문에 회원이 "맞아요"라고 답한 때(2026-12-17). 앱이 잰 시각이 맞다는 정답 자료.
+    # 폰이 시각을 바꿔 다시 올리면 지운다(확인한 값이 아니게 되므로).
+    confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
     )

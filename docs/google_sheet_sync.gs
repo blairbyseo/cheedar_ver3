@@ -18,7 +18,10 @@
  *    줄은 아이디 → 날짜 순. 매번 다시 쓰지 않고 새로 생기거나 바뀐 밤만 지우고 다시 받는다.
  *    어떤 밤이 들어 있는지는 숨긴 시트 '_시트4_목록'에 적어 둔다(지우지 마세요).
  *    시트 이름을 바꿔도 시트 번호로 찾는다. 시트 전체가 900만 칸에 가까워지면 더 넣지 않는다.
- *  - 위 세 시트는 매번 예전 서식을 지우고 같은 글꼴·크기·색·테두리로 다시 칠한다.
+ *  - '수면확인' 시트: 회원이 아침 확인 질문에 답한 밤만 — 고침(시각을 고침) / 맞음(앱 값이 맞다고 함).
+ *    앱이 잰 값과 회원 기준 값, 차이(분, 회원 − 앱)를 나란히 적는다. 매번 전체를 지우고 다시 쓴다.
+ *    시트 번호로 찾고, 없으면 이름으로, 그래도 없으면 만든다.
+ *  - 위 시트들(시트4 제외)은 매번 예전 서식을 지우고 같은 글꼴·크기·색·테두리로 다시 칠한다.
  *  - 각 시트 A1 셀 메모에 마지막 동기화 시각을 남긴다.
  */
 
@@ -26,6 +29,8 @@ const SYNC_URL = 'https://api.cheddar-care.com/api/sheet-sync';
 const PARTICIPATION_SHEET = '참여율';
 const HEALTH_SHEET = '건강 데이터';
 const SLEEP_LOG_SHEET = '수면 기록';
+const SLEEP_CHECK_SHEET = '수면확인';
+const SLEEP_CHECK_SHEET_ID = 4914249; // 이름을 바꿔도 찾도록
 const INTERVAL_MINUTES = 10;
 
 function syncCheddar() {
@@ -70,7 +75,22 @@ function syncCheddar() {
       s.getRange('A1').setNote('마지막 동기화: ' + data.updated_at);
     }
 
-    // 4) 시트4 — 수면 30초 기록 (누적, 바뀐 밤만)
+    // 4) 수면확인 — 회원이 고치거나 "맞아요"라고 한 밤만 (서버가 아직 예전 버전이면 건너뜀)
+    if (data.sleep_check) {
+      const c =
+        ss.getSheets().filter((sh) => sh.getSheetId() === SLEEP_CHECK_SHEET_ID)[0] ||
+        getOrCreateSheet_(ss, SLEEP_CHECK_SHEET);
+      c.clear();
+      writeTable_(c, data.sleep_check);
+      c.getRange('A1').setNote(
+        '마지막 동기화: ' + data.updated_at +
+          '\n고침 = 회원이 시각을 고친 밤, 맞음 = 앱이 잰 시각이 맞다고 한 밤' +
+          '\n차이(분) = 회원 기준 − 앱이 잰 값 (+면 회원 쪽이 늦거나 김)' +
+          (data.sleep_check.length === 1 ? '\n아직 답한 회원이 없어요.' : '')
+      );
+    }
+
+    // 5) 시트4 — 수면 30초 기록 (누적, 바뀐 밤만)
     syncSleepRaw_(ss, token, startedAt, data.updated_at);
   } finally {
     lock.releaseLock();

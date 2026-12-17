@@ -8,6 +8,9 @@
 - GET  /api/health/status : 마지막으로 동기화된 날/값(설정 화면 표시용)
 - GET  /api/health/greeting : 홈 인삿말 한 줄(services/health_greeting.py)
 - GET  /api/health/sleep/week : 주간 리포트 '이번 주 수면' — 월~일 날짜별 수면(일어난 날 기준)
+- GET  /api/health/sleep/latest : 가장 최근 밤(홈 수면 카드)
+- PUT/DELETE /api/health/sleep/{day}/times : 회원이 잠든·일어난 시각을 고침 / 앱 값으로 되돌림
+- POST /api/health/sleep/{day}/confirm : 아침 확인 질문에 "맞아요"(앱이 잰 시각이 맞음)
 
 둘 다 포인트 적립에 쓰지 않는다. 저장만 하고, 맥락 변환은
 services/steps_context.py · services/sleep_context.py 가 맡는다.
@@ -15,7 +18,7 @@ services/steps_context.py · services/sleep_context.py 가 맡는다.
 from datetime import date as DateType
 from datetime import datetime, timedelta
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -35,6 +38,7 @@ from app.schemas.health import (
     SleepReferenceSyncIn,
     SleepReferenceSyncOut,
     SleepSyncIn,
+    SleepTimesIn,
     SleepWeekDayOut,
     SleepWeekOut,
     StepReferenceSyncIn,
@@ -134,14 +138,27 @@ def sync_sleep(
         elif (
             payload.source == "phone_mic"
             and row.source == "phone_mic"
-            and night.asleep_minutes < row.asleep_minutes
+            and night.asleep_minutes
+            < (row.app_asleep_minutes if row.edited_at is not None else row.asleep_minutes)
         ):
             # 소리 측정이 하루에 두 번 끝난 경우(끊김 뒤 다시 잼, 저녁 조각 등) 긴 쪽을 남긴다.
             # 2026-11-24: 아침 567분 기록이 같은 날 저녁 5분짜리에 덮어써졌다.
+            # 회원이 고친 밤은 회원 값이 아니라 앱이 잰 원래 값과 견준다.
             continue
-        row.asleep_minutes = night.asleep_minutes
-        row.bed_start = night.bed_start
-        row.wake_end = night.wake_end
+        if row.edited_at is not None:
+            # 회원이 고친 밤 — 회원 값은 지키고 앱 판정값만 새로 받는다(2026-12-17)
+            row.app_asleep_minutes = night.asleep_minutes
+            row.app_bed_start = night.bed_start
+            row.app_wake_end = night.wake_end
+        else:
+            if row.confirmed_at is not None and (
+                _moved(row.bed_start, night.bed_start) or _moved(row.wake_end, night.wake_end)
+            ):
+                # 회원이 "맞아요"라고 한 값이 바뀌었으니 확인을 지운다 — 새 값으로 다시 묻는다
+                row.confirmed_at = None
+            row.asleep_minutes = night.asleep_minutes
+            row.bed_start = night.bed_start
+            row.wake_end = night.wake_end
         row.source = payload.source
         # 추가 지표는 이번 기록 것으로 통째로 바꾼다(없으면 NULL) — 다른 출처 값이 섞여 남지 않게
         for field in SLEEP_DETAIL_FIELDS:
@@ -368,21 +385,171 @@ def sleep_week(
     for i in range(7):
         day = monday + timedelta(days=i)
         row = rows.get(day)
-        if row is None:
-            days.append(SleepWeekDayOut(day=day))
-            continue
-        days.append(
-            SleepWeekDayOut(
-                day=day,
-                asleep_minutes=row.asleep_minutes,
-                bed_start=_as_utc(row.bed_start) if row.bed_start else None,
-                wake_end=_as_utc(row.wake_end) if row.wake_end else None,
-                counted=is_counted_night(row.asleep_minutes),
-            )
-        )
+        days.append(SleepWeekDayOut(day=day) if row is None else _sleep_day_out(row, today))
     return SleepWeekOut(
         start=monday,
         end=sunday,
         avg_minutes=weekly_avg_sleep_minutes(db, current_user.id, monday),
         days=days,
     )
+
+
+# ── 회원이 다음 날 잠든·일어난 시각 고치기(2026-12-17) ──
+# 고친 값은 asleep_minutes·bed_start·wake_end 에 넣고, 앱이 잰 원래 값은 app_* 에 옮겨 둔다.
+# 그래서 리포트·채팅·관리자 화면은 따로 바꾸지 않아도 회원 값을 쓴다.
+
+# 며칠 전 밤까지 고칠 수 있나(기억이 흐려지기 전) — 화면의 '수정' 버튼도 이 값(editable)을 따른다
+SLEEP_EDIT_DAYS = 14
+_EDIT_MIN_MINUTES = 30
+_EDIT_MAX_MINUTES = 16 * 60
+
+
+def _sleep_day_out(row: DailySleep, today: DateType) -> SleepWeekDayOut:
+    edited = row.edited_at is not None
+    return SleepWeekDayOut(
+        day=row.day,
+        asleep_minutes=row.asleep_minutes,
+        bed_start=_as_utc(row.bed_start) if row.bed_start else None,
+        wake_end=_as_utc(row.wake_end) if row.wake_end else None,
+        counted=is_counted_night(row.asleep_minutes),
+        source=row.source,
+        editable=row.day >= today - timedelta(days=SLEEP_EDIT_DAYS),
+        edited=edited,
+        confirmed=row.confirmed_at is not None,
+        app_asleep_minutes=row.app_asleep_minutes if edited else None,
+        app_bed_start=_as_utc(row.app_bed_start) if edited and row.app_bed_start else None,
+        app_wake_end=_as_utc(row.app_wake_end) if edited and row.app_wake_end else None,
+    )
+
+
+def edited_asleep_minutes(
+    app_bed: datetime | None,
+    app_wake: datetime | None,
+    app_asleep: int,
+    bed: datetime,
+    wake: datetime,
+) -> int:
+    """고친 구간의 잔 시간(분).
+
+    앱은 밤 전체의 깬 시간만 남기고 30초 칸별 최종 판정은 남기지 않는다. 그래서
+    - 원래 구간과 겹치는 부분: 앱이 잰 '잔 비율'만큼 잠으로 친다
+    - 원래 구간 밖으로 늘린 부분: 앱이 재지 않았으니 모두 잠으로 친다(회원이 잤다고 한 시간)
+    """
+    new_range = (wake - bed).total_seconds() / 60
+    if app_bed is None or app_wake is None:
+        return round(new_range)
+    app_bed, app_wake = _as_utc(app_bed), _as_utc(app_wake)
+    orig_range = (app_wake - app_bed).total_seconds() / 60
+    if orig_range <= 0:
+        return round(new_range)
+    asleep_ratio = min(1.0, max(0.0, app_asleep / orig_range))
+    overlap = max(0.0, (min(wake, app_wake) - max(bed, app_bed)).total_seconds() / 60)
+    asleep = (new_range - overlap) + overlap * asleep_ratio
+    return round(min(new_range, max(0.0, asleep)))
+
+
+def _moved(old: datetime | None, new: datetime | None) -> bool:
+    """폰이 다시 올린 시각이 저장된 시각과 1분 넘게 다른지."""
+    if old is None or new is None:
+        return old is not new
+    return abs((_as_utc(old) - _as_utc(new)).total_seconds()) > 60
+
+
+def _own_night(db: Session, user_id: int, day: DateType) -> DailySleep:
+    row = db.execute(
+        select(DailySleep).where(DailySleep.user_id == user_id, DailySleep.day == day)
+    ).scalar_one_or_none()
+    if row is None:
+        raise HTTPException(status_code=404, detail="이날은 수면 기록이 없어요")
+    return row
+
+
+@router.get("/sleep/latest", response_model=SleepWeekDayOut | None)
+def sleep_latest(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> SleepWeekDayOut | None:
+    """가장 최근 밤 하나 — 홈 수면 카드가 서버 값(회원이 고친 시각 포함)을 보여 주려고 쓴다."""
+    row = db.execute(
+        select(DailySleep)
+        .where(DailySleep.user_id == current_user.id)
+        .order_by(DailySleep.day.desc())
+        .limit(1)
+    ).scalar_one_or_none()
+    return None if row is None else _sleep_day_out(row, kst_today())
+
+
+@router.put("/sleep/{day}/times", response_model=SleepWeekDayOut)
+def edit_sleep_times(
+    day: DateType,
+    payload: SleepTimesIn,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> SleepWeekDayOut:
+    today = kst_today()
+    if day < today - timedelta(days=SLEEP_EDIT_DAYS) or day > today + timedelta(days=1):
+        raise HTTPException(status_code=400, detail=f"최근 {SLEEP_EDIT_DAYS}일 안의 밤만 고칠 수 있어요")
+    row = _own_night(db, current_user.id, day)
+
+    bed, wake = _as_utc(payload.bed_start), _as_utc(payload.wake_end)
+    minutes = (wake - bed).total_seconds() / 60
+    if minutes < _EDIT_MIN_MINUTES:
+        raise HTTPException(status_code=422, detail="일어난 시각은 잠든 시각보다 30분 이상 뒤여야 해요")
+    if minutes > _EDIT_MAX_MINUTES:
+        raise HTTPException(status_code=422, detail="잔 시간이 16시간을 넘을 수는 없어요")
+    if wake.astimezone(KST).date() != day:
+        raise HTTPException(status_code=422, detail="일어난 시각은 그날 아침이어야 해요")
+    if wake > datetime.now(KST) + timedelta(minutes=10):
+        raise HTTPException(status_code=422, detail="아직 오지 않은 시각이에요")
+
+    if row.edited_at is None:
+        # 처음 고칠 때만 앱 값을 옮겨 둔다 — 두 번째부터는 이미 옮겨 둔 원래 값을 그대로 둔다
+        row.app_asleep_minutes = row.asleep_minutes
+        row.app_bed_start = row.bed_start
+        row.app_wake_end = row.wake_end
+    row.asleep_minutes = edited_asleep_minutes(
+        row.app_bed_start, row.app_wake_end, row.app_asleep_minutes, bed, wake
+    )
+    row.bed_start = bed
+    row.wake_end = wake
+    row.edited_at = datetime.now(KST)
+    db.commit()
+    db.refresh(row)
+    return _sleep_day_out(row, today)
+
+
+@router.delete("/sleep/{day}/times", response_model=SleepWeekDayOut)
+def reset_sleep_times(
+    day: DateType,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> SleepWeekDayOut:
+    """고친 시각을 지우고 앱이 잰 값으로 되돌린다."""
+    row = _own_night(db, current_user.id, day)
+    if row.edited_at is not None:
+        row.asleep_minutes = row.app_asleep_minutes
+        row.bed_start = row.app_bed_start
+        row.wake_end = row.app_wake_end
+        row.app_asleep_minutes = row.app_bed_start = row.app_wake_end = None
+        row.edited_at = None
+        db.commit()
+        db.refresh(row)
+    return _sleep_day_out(row, kst_today())
+
+
+@router.post("/sleep/{day}/confirm", response_model=SleepWeekDayOut)
+def confirm_sleep_times(
+    day: DateType,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> SleepWeekDayOut:
+    """아침 확인 질문에 "맞아요" — 앱이 잰 시각이 맞다고 기록한다(2026-12-17)."""
+    today = kst_today()
+    if day < today - timedelta(days=SLEEP_EDIT_DAYS) or day > today + timedelta(days=1):
+        raise HTTPException(status_code=400, detail=f"최근 {SLEEP_EDIT_DAYS}일 안의 밤만 확인할 수 있어요")
+    row = _own_night(db, current_user.id, day)
+    if row.confirmed_at is None:
+        row.confirmed_at = datetime.now(KST)
+        db.commit()
+        db.refresh(row)
+    return _sleep_day_out(row, today)

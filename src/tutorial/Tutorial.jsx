@@ -6,7 +6,7 @@
  * 화면 아무 곳이나 누르면 다음으로 넘어간다. [건너뛰기]는 바로 끝낸다.
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from "react";
-import { activeTutorialSteps, markTutorialSeen } from "./tutorialSteps";
+import { activeTutorialSteps, markTutorialSeen, seenTutorialVersion } from "./tutorialSteps";
 import "./Tutorial.css";
 
 const PAD = 8;      // 비추는 영역을 요소보다 이만큼 넓게
@@ -16,6 +16,7 @@ const EDGE = 4;     // 비추는 상자와 화면 가장자리 사이
 const CARD_MAX = 320;
 const TOP_CLEAR = 60;      // 이보다 위에 걸치면 가려진 것으로 본다(상태바·로고 줄)
 const TABBAR_CLEAR = 100;  // 아래 탭바(78px + 떠 있는 기록 아이콘) 높이
+const OPTIONAL_WAIT = 2000; // optional 단계: 비출 요소가 이만큼 기다려도 없으면 건너뛴다(ms)
 
 /** data-tour 요소와 그 안쪽 요소를 모두 감싸는 사각형(기록 탭의 떠 있는 아이콘처럼 밖으로 삐져나온 것 포함). */
 function measure(target) {
@@ -44,8 +45,11 @@ function sameRect(a, b) {
   );
 }
 
-export default function Tutorial({ setActiveTab, onClose }) {
-  const steps = useMemo(() => activeTutorialSteps(), []);
+/** all: 설정의 '앱 사용법 다시 보기'처럼 처음부터 모두 보여 줄 때. 아니면 아직 안 본 단계만. */
+export default function Tutorial({ setActiveTab, onClose, all = false }) {
+  const steps = useMemo(() => activeTutorialSteps(all), [all]);
+  // 예전 안내를 이미 본 사람에게 새 단계만 보여 주는 경우 — 마지막 버튼을 '시작하기' 대신 '알겠어요'로
+  const [onlyNew] = useState(() => !all && seenTutorialVersion() > 0);
   const [index, setIndex] = useState(0);
   const [rect, setRect] = useState(null);
   const [viewport, setViewport] = useState({ w: window.innerWidth, h: window.innerHeight });
@@ -72,7 +76,20 @@ export default function Tutorial({ setActiveTab, onClose }) {
     if (steps.length === 0) finish();
   }, [steps.length, finish]);
 
+  const found = !!rect;
+
+  // optional 단계: 비출 요소(예: 수면 카드)가 잠시 기다려도 나타나지 않으면 건너뛴다
+  useEffect(() => {
+    if (!step?.optional || found) return undefined;
+    const timer = setTimeout(() => {
+      if (index === steps.length - 1) finish();
+      else setIndex((i) => i + 1);
+    }, OPTIONAL_WAIT);
+    return () => clearTimeout(timer);
+  }, [step, found, index, steps.length, finish]);
+
   // 비출 요소가 화면 밖이거나 아래 탭바에 가려져 있으면(작은 화면의 주간 리포트 카드 등) 보이는 곳으로 옮긴다.
+  // 늦게 나타나는 요소(수면 카드)도 나타난 뒤 한 번 더 확인한다.
   useEffect(() => {
     if (!step) return;
     const el = document.querySelector(`[data-tour="${step.target}"]`);
@@ -81,7 +98,7 @@ export default function Tutorial({ setActiveTab, onClose }) {
     if (r.top < TOP_CLEAR || r.bottom > window.innerHeight - TABBAR_CLEAR) {
       el.scrollIntoView({ block: "center" });
     }
-  }, [step]);
+  }, [step, found]);
 
   // 비출 위치 재기 — 홈 인사말처럼 늦게 불러와져 크기가 바뀌는 요소가 있어 주기적으로 다시 잰다.
   useLayoutEffect(() => {
@@ -105,6 +122,8 @@ export default function Tutorial({ setActiveTab, onClose }) {
   }, [step]);
 
   if (!step) return null;
+  // optional 단계는 비출 요소를 찾는 동안 말풍선 없이 어둡게만 둔다(못 찾으면 위에서 건너뜀)
+  if (step.optional && !rect) return <div className="tour-root" aria-hidden="true"><div className="tour-dim" /></div>;
 
   const isLast = index === steps.length - 1;
   const next = () => (isLast ? finish() : setIndex((i) => i + 1));
@@ -166,7 +185,7 @@ export default function Tutorial({ setActiveTab, onClose }) {
             </button>
           )}
           <button type="button" className="tour-next" onClick={next}>
-            {isLast ? "시작하기" : "다음"}
+            {isLast ? (onlyNew ? "알겠어요" : "시작하기") : "다음"}
           </button>
         </div>
       </div>

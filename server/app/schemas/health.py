@@ -225,6 +225,22 @@ class SleepWeekDayOut(BaseModel):
     wake_end: datetime | None = None
     # False 면 너무 짧게 잡힌 밤 — 평균에서 빠지고 화면에선 흐리게('부정확할 수 있음')
     counted: bool = False
+    source: str | None = None
+    # 회원이 잠든·일어난 시각을 고칠 수 있는 밤인지(기록이 있고 최근 SLEEP_EDIT_DAYS 일 안)
+    editable: bool = False
+    # 회원이 고친 밤이면 True — 위 값이 회원 값이고, 앱이 잰 원래 값은 app_* 에 있다
+    edited: bool = False
+    confirmed: bool = False  # 아침 확인 질문에 "맞아요"라고 답한 밤
+    app_asleep_minutes: int | None = None
+    app_bed_start: datetime | None = None
+    app_wake_end: datetime | None = None
+
+
+class SleepTimesIn(BaseModel):
+    """PUT /api/health/sleep/{day}/times — 회원이 고친 잠든·일어난 시각."""
+
+    bed_start: datetime
+    wake_end: datetime
 
 
 class SleepWeekOut(BaseModel):

@@ -937,3 +937,18 @@ button { font-family: inherit; cursor: pointer; }
 .sidebar-link-ext { margin-left: auto; opacity: 0.5; }
 .sleep-table th, .sleep-table td { white-space: nowrap; }
 .table-wrap.table-scroll { overflow-x: auto; }
+
+/* 회원 상세 수면 표 — 아침 확인 질문에 회원이 답한 밤(2026-12-17) */
+.badge-sleep-check {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.badge-sleep-check.is-edited { background: #fef3c7; color: #92400e; }
+.badge-sleep-check.is-confirmed { background: #ecfdf5; color: #047857; }
+.sleep-check-edited { display: inline-flex; align-items: center; gap: 6px; }
+.sleep-check-app { font-size: 11px; line-height: 1.35; color: var(--muted); white-space: nowrap; text-align: left; }
