@@ -1,9 +1,37 @@
 from datetime import date as DateType
 from datetime import datetime
 
-from pydantic import BaseModel, Field
+import unicodedata
+
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from app.models.meal import MealType
+
+# 이모지·기호로 보는 유니코드 분류(2026-12-17 사용자 요청: 식단 기록에 이모지·특수 문자 막기).
+# 화면은 한글·영어·숫자·공백·쉼표·마침표·괄호만 받고, 서버는 예전 앱 대비로 이모지·기호만 지운다
+# (AI 가 만든 메뉴 설명의 '·', '/' 같은 문장부호는 그대로 둔다).
+_SYMBOL_CATEGORIES = {"So", "Sk", "Cs", "Co", "Cn", "Cf"}
+_EMOJI_PARTS = {"\u20e3"} | {chr(c) for c in range(0xFE00, 0xFE10)}  # 키캡·이모지 모양 선택자
+
+
+def clean_food_text(value: str | None) -> str | None:
+    """이모지·기호를 지우고 앞뒤 공백을 자른다. 남는 게 없으면 None(공백만 입력한 칸)."""
+    if value is None:
+        return None
+    kept = "".join(
+        ch for ch in value
+        if ch not in _EMOJI_PARTS and unicodedata.category(ch) not in _SYMBOL_CATEGORIES
+    )
+    kept = kept.strip()
+    return kept or None
+
+
+def _named_items(items: list["MealItem"] | None) -> list["MealItem"] | None:
+    """이름이 비어(공백만·이모지만) 남지 않은 항목은 뺀다. 하나도 없으면 None."""
+    if items is None:
+        return None
+    named = [it for it in items if it.name]
+    return named or None
 
 
 class MealItem(BaseModel):
@@ -22,6 +50,11 @@ class MealItem(BaseModel):
     unit: str | None = None
     is_ingredient: bool | None = None
 
+    @field_validator("name")
+    @classmethod
+    def _clean_name(cls, v: str) -> str:
+        return clean_food_text(v) or ""  # 빈 이름 항목은 저장 때 뺀다(_named_items)
+
 
 class MealCreate(BaseModel):
     meal_type: MealType
@@ -39,6 +72,16 @@ class MealCreate(BaseModel):
     ai_confidence: float | None = None
     items: list[MealItem] | None = None  # AI 분석 항목들 (DB엔 JSON 문자열로 저장)
 
+    _clean_menu = field_validator("menu")(lambda cls, v: clean_food_text(v))
+
+    @model_validator(mode="after")
+    def _not_empty(self) -> "MealCreate":
+        # 공백만·이모지만 입력한 기록은 받지 않는다 — 빈 기록에 포인트가 쌓이지 않게
+        self.items = _named_items(self.items)
+        if self.menu is None and self.calories is None and not self.items and not self.image_path:
+            raise ValueError("기록할 내용이 없어요. 메뉴 이름이나 사진을 넣어 주세요.")
+        return self
+
 
 class MealUpdate(BaseModel):
     meal_type: MealType | None = None
@@ -51,6 +94,14 @@ class MealUpdate(BaseModel):
     ai_summary: str | None = None
     ai_comment: str | None = None
     items: list[MealItem] | None = None  # 보내면 항목 전체를 교체 (null 이면 항목 삭제)
+
+    _clean_menu = field_validator("menu")(lambda cls, v: clean_food_text(v))
+
+    @model_validator(mode="after")
+    def _drop_unnamed_items(self) -> "MealUpdate":
+        if "items" in self.model_fields_set:
+            self.items = _named_items(self.items)
+        return self
 
 
 class MealOut(BaseModel):

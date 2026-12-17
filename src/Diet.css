@@ -921,3 +921,10 @@
   font-weight: 600;
   color: var(--text-sub);
 }
+
+/* 이모지·특수 문자를 지웠을 때 칸 아래 안내(2026-12-17) */
+.diet-text-hint {
+  margin: 4px 2px 0;
+  font-size: 12px;
+  color: #B4561F;
+}

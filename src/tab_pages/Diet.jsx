@@ -17,6 +17,7 @@ import {
 import { useAiConsent } from "../notice/AiConsent";
 import { HealthSourcesLink } from "../notice/HealthSources";
 import { assetUrl } from "../api/base";
+import { cleanDietText, DIET_TEXT_HINT } from "./dietText";
 
 const MEAL_TYPES = [
   { id: "breakfast", label: "아침" },
@@ -73,7 +74,7 @@ function toLocalItem(x) {
 // 로컬 편집 item → 백엔드 MealItem 형태
 function toApiItem(it) {
   return {
-    name: it.name,
+    name: it.name.trim(),
     calories: round1(it.calories),
     carbs: round1(it.carbs),
     protein: round1(it.protein),
@@ -135,6 +136,22 @@ function Diet() {
   const [analysis, setAnalysis] = useState(null);            // 분석 메타(id/notes/confidence/image_path/suggested_description)
   const [items, setItems] = useState([]);                    // 편집 가능한 음식 항목 배열
   const [deltaText, setDeltaText] = useState("");            // 자연어 수정사항
+  // 이모지·특수 문자를 지웠을 때 그 칸 아래에 잠깐 띄우는 안내(칸 이름: desc | menu | delta | item-<id>)
+  const [textHintField, setTextHintField] = useState(null);
+  const textHintTimer = useRef(null);
+  useEffect(() => () => clearTimeout(textHintTimer.current), []);
+  /** 받지 않는 글자를 빼고, 뺐으면 그 칸 아래에 안내를 2.5초 띄운다. */
+  function cleanInput(field, raw) {
+    const { value, removed } = cleanDietText(raw);
+    if (removed) {
+      setTextHintField(field);
+      clearTimeout(textHintTimer.current);
+      textHintTimer.current = setTimeout(() => setTextHintField(null), 2500);
+    }
+    return value;
+  }
+  const textHint = (field) =>
+    textHintField === field ? <p className="diet-text-hint">{DIET_TEXT_HINT}</p> : null;
   const [deltaNote, setDeltaNote] = useState("");            // 수정 반영 결과 메모
   const [isApplyingDelta, setIsApplyingDelta] = useState(false);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
@@ -424,7 +441,8 @@ function Diet() {
 
   // --- 항목 편집 -----------------------------------------------------------
 
-  function updateItemName(id, name) {
+  function updateItemName(id, raw) {
+    const name = cleanInput(`item-${id}`, raw);
     setItems((prev) =>
       prev.map((it) =>
         it.id === id ? { ...it, name, needsReestimation: true } : it
@@ -614,7 +632,7 @@ function Diet() {
     const useManual = filled === 4;
     const payload = {
       meal_type: selectedMealType,
-      menu: manualEntry.menu || null,
+      menu: manualEntry.menu.trim() || null, // 공백만이면 이름 없음
       calories: useManual ? Number(manualEntry.calories) : null,
       protein_g: useManual ? Number(manualEntry.protein) : null,
       carbs_g: useManual ? Number(manualEntry.carbs) : null,
@@ -974,9 +992,10 @@ function Diet() {
                     id="meal-desc"
                     type="text"
                     value={mealDescription}
-                    onChange={(e) => setMealDescription(e.target.value)}
+                    onChange={(e) => setMealDescription(cleanInput("desc", e.target.value))}
                     placeholder="예: 학교 급식, 공기밥에 제육볶음"
                   />
+                  {textHint("desc")}
                 </section>
               )}
 
@@ -1025,6 +1044,7 @@ function Diet() {
                             ✕
                           </button>
                         </div>
+                        {textHint(`item-${it.id}`)}
 
                         <div className="plate-item-controls">
                           <div className="qty-stepper">
@@ -1090,7 +1110,7 @@ function Diet() {
                         className="delta-input"
                         type="text"
                         value={deltaText}
-                        onChange={(e) => setDeltaText(e.target.value)}
+                        onChange={(e) => setDeltaText(cleanInput("delta", e.target.value))}
                         placeholder="예: 공기밥 반만 먹었어, 깍두기 30g 추가"
                         onKeyDown={(e) => {
                           if (e.key === "Enter") handleApplyDelta();
@@ -1105,6 +1125,7 @@ function Diet() {
                         {isApplyingDelta ? "적용 중..." : "적용"}
                       </button>
                     </div>
+                    {textHint("delta")}
                     {deltaNote && <p className="delta-note">{deltaNote}</p>}
                   </div>
                 </section>
@@ -1119,9 +1140,10 @@ function Diet() {
                     <input
                       type="text"
                       value={manualEntry.menu}
-                      onChange={(e) => handleManualChange("menu", e.target.value)}
+                      onChange={(e) => handleManualChange("menu", cleanInput("menu", e.target.value))}
                       placeholder="예: 치킨샐러드"
                     />
+                    {textHint("menu")}
                   </label>
 
                   <div className="manual-field-grid">
