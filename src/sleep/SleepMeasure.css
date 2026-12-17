@@ -20,8 +20,9 @@
   width: 86px;
   height: 86px;
   border-radius: 50%;
-  right: -30px;
-  bottom: -30px;
+  /* 오른쪽 위 [수정] 버튼에 걸리지 않게 아래로 더 내림(2026-12-17) */
+  right: -26px;
+  bottom: -50px;
   background: rgba(242, 201, 76, 0.24);
   pointer-events: none;
 }
@@ -74,7 +75,7 @@
 }
 
 .sleep-card-result strong {
-  font-size: 22px;
+  font-size: 16px; /* 홈 '주간 피드백 리포트' 제목(.menu-card2 h3)과 같은 크기 */
   font-weight: 800;
   color: var(--text-main);
 }
