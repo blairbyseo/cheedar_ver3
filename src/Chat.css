@@ -496,3 +496,15 @@
   cursor: not-allowed;
   box-shadow: none;
 }
+
+/* 키보드가 떠 있는 동안(body.keyboard-open) — 대화가 두 줄밖에 안 보이던 문제(2026-12-17).
+   탭바가 숨으니 입력창을 키보드 바로 위로 내려 대화 칸을 넓힌다.
+   위쪽 제목·'오늘 식사나 기분을…' 안내 카드는 제자리에 그대로 둔다(사용자 요청).
+   면책 문구도 그대로 보인다(심사·이용자 보호). */
+body.keyboard-open .chat-page { height: calc(100dvh - 24px - var(--sa-top)); }
+body.keyboard-open .chat-composer { bottom: 0; }
+body.keyboard-open .chat-disclaimer { margin-bottom: 0; } /* 탭바 '기록' 버튼 피하던 여백 */
+body.keyboard-open .chat-thread {
+  padding-bottom: 96px;
+  scroll-padding-bottom: 96px;
+}

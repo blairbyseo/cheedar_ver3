@@ -1101,3 +1101,8 @@ background: rgba(242, 201, 76, 0.24);
   }
 }
 
+
+/* 키보드가 떠 있는 동안(body.keyboard-open, src/useKeyboardOpen.js) — 하단 탭바를 숨기고
+   그 자리를 비워 입력칸·내용이 키보드 바로 위까지 쓰게 한다(2026-12-17) */
+body.keyboard-open .tabs { display: none; }
+body.keyboard-open .wholescreen { padding-bottom: 0; }

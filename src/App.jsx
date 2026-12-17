@@ -21,6 +21,7 @@ import Settings from './tab_pages/Settings';
 import Ranking from './tab_pages/Ranking';
 import WeeklyReport from './tab_pages/WeeklyReport';
 import TabBar from './TabBar';
+import useKeyboardOpen from './useKeyboardOpen';
 
 import Survey from './survey/onboarding/OnboardingSurvey';
 import { getNextSurvey } from './utils/survey';
@@ -56,6 +57,8 @@ function MainShell() {
   // 탭 전환을 페이지 이동으로 계측 — 관리자 분석(페이지 소요시간/동선)용 샘플 적재.
   // (hook 규칙상 surveyData 조기 return 보다 위에서 호출해야 한다.)
   useTabTelemetry(activeTab);
+  // 키보드가 떠 있는 동안 body.keyboard-open — 탭바 등을 숨겨 채팅 내용이 보이게(2026-12-17)
+  useKeyboardOpen();
 
   // ── 채팅 상태를 여기(부모)로 끌어올림 ──────────────────────────────
   // MainShell 은 탭을 바꿔도 언마운트되지 않으므로, 채팅 탭을 떠났다 돌아와도

@@ -77,6 +77,18 @@ function Chat({
     if (isInitial) initialScrollPendingRef.current = false;
   }, [messages, isSending]);
 
+  // 키보드가 올라와 채팅창이 줄어들면 가장 최근 대화가 보이게 다시 맨 아래로(2026-12-17).
+  // 입력칸 onFocus 의 스크롤은 키보드가 다 올라오기 전에 끝나서, 줄어든 뒤 한 번 더 내린다.
+  useEffect(() => {
+    const onResize = () => {
+      if (document.activeElement?.classList.contains("chat-input")) {
+        bottomRef.current?.scrollIntoView({ behavior: "auto", block: "end" });
+      }
+    };
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
+
   // 기존 대화 이력 불러오기는 부모(MainShell)에서 앱 진입 시 1회만 수행한다.
   // (Chat 은 탭을 옮길 때마다 재마운트되므로 여기서 불러오면 매번 덮어쓰게 됨)
 
