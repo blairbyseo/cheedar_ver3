@@ -99,3 +99,24 @@ def test_greeting_text_has_no_evaluation_words(db):
         text = health_greeting.build_home_greeting(session, user.id, hour=hour)
         for word in ("부족", "충분", "많", "적게", "목표", "칼로리"):
             assert word not in text
+
+
+def test_greeting_numbers_gives_sleep_and_today_steps(db):
+    session, user = db
+    _steps(session, user, TODAY, 4321)
+    _steps(session, user, TODAY - timedelta(days=1), 9999)  # 어제 걸음은 쓰지 않는다
+    session.add(DailySleep(user_id=user.id, day=TODAY, asleep_minutes=430, source="phone_mic"))
+    session.commit()
+    assert health_greeting.greeting_numbers(session, user.id) == {
+        "last_night_minutes": 430,
+        "steps_today": 4321,
+    }
+
+
+def test_greeting_numbers_hides_steps_for_high_risk_and_empty(db):
+    session, user = db
+    _steps(session, user, TODAY, 4321)
+    assert health_greeting.greeting_numbers(session, user.id, high_risk=True) == {
+        "last_night_minutes": None,
+        "steps_today": None,
+    }

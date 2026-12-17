@@ -256,3 +256,6 @@ class HealthGreetingOut(BaseModel):
     """홈 인삿말 한 줄. 쓸 건강 데이터가 없으면 text=None → 홈은 기존 인사말 사용."""
 
     text: str | None = None
+    # 2026-12-17: 홈이 시간대(아침=수면, 오후·밤=걸음)에 맞춰 직접 문장을 만든다. text 는 예전 앱용.
+    last_night_minutes: int | None = None
+    steps_today: int | None = None

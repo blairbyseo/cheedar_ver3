@@ -68,3 +68,17 @@ def build_home_greeting(
         if line:
             return line
     return None
+
+
+def greeting_numbers(db: Session, user_id: int, *, high_risk: bool = False) -> dict:
+    """홈 화면이 시간대별 인사말을 직접 고를 때 쓰는 숫자(2026-12-17).
+
+    - last_night_minutes: 오늘 아침에 일어난 밤의 잔 시간(너무 짧으면 None)
+    - steps_today: 오늘 걸음수(0 이거나 섭식 고위험군이면 None)
+    문장은 화면(src/tab_pages/homeGreeting.js)이 시간대에 맞게 만든다. 평가·목표 표현 금지는 같다.
+    """
+    return {
+        "last_night_minutes": _last_night_minutes(db, user_id),
+        "steps_today": None if high_risk else _steps_on(db, user_id, kst_today()),
+    }
+

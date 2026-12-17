@@ -45,7 +45,7 @@ from app.schemas.health import (
     StepsSyncIn,
     StepsSyncOut,
 )
-from app.services.health_greeting import build_home_greeting
+from app.services.health_greeting import build_home_greeting, greeting_numbers
 from app.services.motivation import eating_high_risk, latest_completed_survey
 from app.services.record_dates import KST, kst_today
 from app.services.sleep_context import (
@@ -347,7 +347,8 @@ def health_greeting(
     return HealthGreetingOut(
         text=build_home_greeting(
             db, current_user.id, hour=datetime.now(KST).hour, high_risk=high_risk
-        )
+        ),
+        **greeting_numbers(db, current_user.id, high_risk=high_risk),
     )
 
 

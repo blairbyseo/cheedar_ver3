@@ -10,11 +10,13 @@ import { useFinalReward } from "../useFinalReward";
 import { useAuth } from "../auth/AuthContext";
 import SleepMeasureCard from "../sleep/SleepMeasureCard";
 import { HEALTH_UPDATED_EVENT, isSleepSoundAvailable } from "../sleep/sleepSound";
+import { peekNextGreetingTurn, pickGreeting, saveGreetingTurn } from "./homeGreeting";
 
 // 헤더 멘트·끼니 현황 줄에서 쓰는 끼니 한글 표기.
 const MEAL_KR = { breakfast: "아침", lunch: "점심", dinner: "저녁" };
 // 끼니별 시간대 시작 시각 — 현재 시각이 이보다 이르면 아직 '예정'.
 const MEAL_SLOT_START = { breakfast: 0, lunch: 11, dinner: 17 };
+
 
 function Home({setActiveTab}) {
   const { user: authUser } = useAuth();
@@ -72,47 +74,25 @@ function Home({setActiveTab}) {
     return `🏆 현금 보상 챌린지 · Lv.${rw.final_level} 달성하면 ${amount}원 · 앞으로 ${levelsLeft}레벨 남았어요!`;
   })();
 
-  // 지금 시간대의 끼니 — 헤더 멘트가 가리킬 끼니.
-  //   ~11시 아침 / 11~17시 점심 / 17시~ 저녁
-  const currentMeal = hour < 11 ? "breakfast" : hour < 17 ? "lunch" : "dinner";
-
-  // 헤더 서브 멘트 — "{아이디}님!" + 지금 시간대(아침/점심/저녁)에 맞는 인사말.
-  // 끼니별로 인사말 후보를 두고, 날짜로 골라 매일 문구가 살짝 달라지게 한다.
-  const GREETINGS = {
-    breakfast: [
-      "좋은 아침이에요~\n오늘도 힘차게 시작해봐요!",
-      "바빠도 아침은 꼭 챙겨드셔해요",
-      "상쾌한 아침이에요~\n가볍게 한 끼 어때요?",
-      "아침 식사로 든든하게 하루를 깨워봐요~",
-    ],
-    lunch: [
-      "점심 맛있게 드세요~",
-      "든든한 점심으로 오후도 힘내봐요~",
-      "오전도 수고했어요~\n 점심 챙기는 거 잊지 마세요",
-      "점심 한 끼로 에너지 채워봐요!",
-    ],
-    dinner: [
-      "오늘 하루도 고생 많으셨어요",
-      "저녁은 가볍게, 하루는 든든하게 마무리해요~",
-      "편안한 저녁 보내세요~ 오늘도 잘하셨어요",
-      "하루의 마지막 식사, 천천히 즐겨봐요",
-    ],
-  };
   // 인사말에 쓸 이름 — 카카오 가입자는 로그인 아이디가 user_5078707881 처럼
   // 자동 생성된 값이라 인사말에 어울리지 않는다. 카카오 닉네임이 있으면 그걸 쓴다.
   const userName = authUser?.nickname || points?.user_id;
-  // 지금 시간대의 인사말 후보 중 오늘 날짜로 하나 선택 (매일 조금씩 바뀜).
-  const greetingPool = GREETINGS[currentMeal];
-  // 스마트폰 건강 데이터(어젯밤 잠·오늘 걸음)가 있으면 그 안부를 먼저 건넨다.
-  // 문구·고위험군 제외 판단은 서버(GET /api/health/greeting)가 하고, 없으면 위 인사말을 쓴다.
-  const [healthGreeting, setHealthGreeting] = useState(null);
+  // 말풍선 인사말 — 시간대 5개(아침·점심·오후·저녁·밤)와 건강 정보(아침=어젯밤 수면, 오후·밤=오늘 걸음)를
+  // 홈을 열 때마다 번갈아 보여 준다(2026-12-17). 규칙·문장은 ./homeGreeting.js.
+  // 숫자와 고위험군 제외(걸음수)는 서버(GET /api/health/greeting)가 정한다.
+  const [healthNumbers, setHealthNumbers] = useState(null);
   useEffect(() => {
     let cancelled = false;
     const load = () =>
       fetch("/api/health/greeting", { credentials: "include" })
         .then((res) => (res.ok ? res.json() : null))
         .then((data) => {
-          if (!cancelled && data) setHealthGreeting(data.text || null);
+          if (!cancelled && data) {
+            setHealthNumbers({
+              lastNightMinutes: data.last_night_minutes ?? null,
+              stepsToday: data.steps_today ?? null,
+            });
+          }
         })
         .catch(() => {}); // 못 불러오면 기존 인사말 그대로
     load();
@@ -124,7 +104,9 @@ function Home({setActiveTab}) {
       window.removeEventListener(HEALTH_UPDATED_EVENT, load);
     };
   }, []);
-  const greeting = healthGreeting || greetingPool[date % greetingPool.length];
+  const [greetingTurn] = useState(peekNextGreetingTurn);
+  useEffect(() => saveGreetingTurn(greetingTurn), [greetingTurn]);
+  const greeting = pickGreeting({ hour, date, turn: greetingTurn, health: healthNumbers });
 
   // 끼니별 상태 라벨 — 기록했으면 '완료', 아직 그 시간대 전이면 '예정',
   // 시간대가 지났는데 기록이 없으면 '미기록'.
