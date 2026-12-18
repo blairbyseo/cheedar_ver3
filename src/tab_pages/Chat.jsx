@@ -31,6 +31,26 @@ function Chat({
 
   const { ensureAiConsent } = useAiConsent();
   const bottomRef = useRef(null);
+  // 오늘 기분 카드(MoodOpener) — 다음 날 채팅에 들어오면 지난 대화 아래에 붙어 입력창 뒤로 숨었다(2026-12-18).
+  const moodRef = useRef(null);
+  // 카드로 내려왔을 때 위에 지난 대화가 있다는 걸 알리는 "↑ 지난 대화" 버튼(2026-12-18 사용자 요청).
+  // 오늘 기분 카드가 떠 있고, 채팅창이 맨 위에서 조금이라도 내려와 있을 때만 보인다.
+  const threadRef = useRef(null);
+  // 한 번 위로 올려 지난 대화를 봤으면(버튼을 누르거나 직접 스크롤) 다시 내려와도 띄우지 않는다.
+  const [hasOlderAbove, setHasOlderAbove] = useState(false);
+  const [olderHintDone, setOlderHintDone] = useState(false);
+  const lastScrollTopRef = useRef(0);
+  const handleThreadScroll = (e) => {
+    const top = e.currentTarget.scrollTop;
+    if (top < lastScrollTopRef.current - 10) setOlderHintDone(true);
+    lastScrollTopRef.current = top;
+    setHasOlderAbove(top > 40);
+  };
+  const scrollToOlder = () => {
+    setOlderHintDone(true);
+    const t = threadRef.current;
+    if (t) t.scrollBy({ top: -Math.round(t.clientHeight * 0.8), behavior: "smooth" });
+  };
   const initialScrollPendingRef = useRef(true);
 
   // 기분 체크인(MoodOpener) 표시 여부.
@@ -70,12 +90,27 @@ function Chat({
     // 앱(CapacitorHttp)은 전송 직후 네이티브 HTTP 응답을 기다리느라 JS 가
     // 묶여서 smooth 스크롤이 끝까지 굴러가지 못한다. 그러면 점이 화면 아래에
     // 그려진 채 사용자 눈에는 "안 뜨는" 것으로 보인다.
-    bottomRef.current?.scrollIntoView({
-      behavior: isInitial || isSending ? "auto" : "smooth",
-      block: "end",
-    });
+    // 처음 들어왔을 때 오늘 기분 카드가 있으면, 지난 대화 맨 끝이 아니라 카드 윗부분부터 보이게 한다.
+    if (isInitial && moodRef.current) {
+      moodRef.current.scrollIntoView({ behavior: "auto", block: "start" });
+    } else {
+      bottomRef.current?.scrollIntoView({
+        behavior: isInitial || isSending ? "auto" : "smooth",
+        block: "end",
+      });
+    }
     if (isInitial) initialScrollPendingRef.current = false;
   }, [messages, isSending]);
+
+  // 오늘 기분 카드는 서버 응답(today-status)이 온 뒤에 나타나, 위의 첫 스크롤보다 늦을 때가 많다.
+  // 카드가 처음 나타나는 순간 카드 윗부분이 보이게 내린다(카드가 길어 끝에 맞추면 제목이 잘린다).
+  useEffect(() => {
+    if (moodNeeded !== true) return;
+    const id = requestAnimationFrame(() =>
+      moodRef.current?.scrollIntoView({ behavior: "auto", block: "start" })
+    );
+    return () => cancelAnimationFrame(id);
+  }, [moodNeeded]);
 
   // 키보드가 올라와 채팅창이 줄어들면 가장 최근 대화가 보이게 다시 맨 아래로(2026-12-17).
   // 입력칸 onFocus 의 스크롤은 키보드가 다 올라오기 전에 끝나서, 줄어든 뒤 한 번 더 내린다.
@@ -280,7 +315,14 @@ function paintFrame() {
         </button>
       </section>
 
-      <section className="chat-thread">
+      <section className="chat-thread" ref={threadRef} onScroll={handleThreadScroll}>
+        {moodNeeded === true && hasOlderAbove && !olderHintDone && (
+          <div className="chat-older-hint-wrap">
+            <button type="button" className="chat-older-hint" onClick={scrollToOlder}>
+              ↑ 지난 대화
+            </button>
+          </div>
+        )}
         {messages.map((m, idx) => (
           <div key={m.id ?? `tmp-${idx}`} className={`chat-message message-${m.role}`}>
             {m.role === "ai" && (
@@ -307,7 +349,9 @@ function paintFrame() {
         {/* 기분 체크인 — 오늘 미기록일 때만, 대화 흐름 맨 아래에 카드로 노출.
             확인을 누르면 사라지고 AI 가 먼저 인사(opener)를 건넨다. */}
         {moodNeeded === true && !isSending && (
-          <MoodOpener onLogged={handleMoodLogged} />
+          <div ref={moodRef} className="chat-mood-anchor">
+            <MoodOpener onLogged={handleMoodLogged} />
+          </div>
         )}
         <div ref={bottomRef} />
       </section>

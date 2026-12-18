@@ -508,3 +508,29 @@ body.keyboard-open .chat-thread {
   padding-bottom: 96px;
   scroll-padding-bottom: 96px;
 }
+
+/* 오늘 기분 카드로 스크롤할 때 위에 조금 여백을 두어, 바로 위 대화와 붙어 보이지 않게(2026-12-18) */
+.chat-mood-anchor { scroll-margin-top: 44px; } /* "↑ 지난 대화" 버튼 자리 */
+
+/* "↑ 지난 대화" — 채팅창 위쪽에 붙어 있는 작은 버튼. 높이 0 칸에 띄워 대화 칸을 밀지 않는다(2026-12-18) */
+.chat-older-hint-wrap {
+  position: sticky;
+  top: 6px;
+  height: 0;
+  display: flex;
+  justify-content: center;
+  z-index: 2;
+  overflow: visible;
+}
+.chat-older-hint {
+  border: 1px solid #EFE3BF;
+  border-radius: 999px;
+  padding: 6px 14px;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #8A6A00;
+  background: rgba(255, 252, 241, 0.96);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
+  cursor: pointer;
+  height: fit-content;
+}
