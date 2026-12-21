@@ -27,7 +27,12 @@ const MEAL_TYPES = [
 ];
 
 // 항목 편집에서 쓰는 단위 후보 (Cheddar_Team_26 단위 규칙 이식).
-const UNIT_OPTIONS = ["개", "조각", "공기", "그릇", "컵", "g", "스푼", "장", "마리", "줄"];
+const UNIT_OPTIONS = ["개", "조각", "공기", "그릇", "컵", "ml", "g", "스푼", "장", "마리", "줄"];
+
+// 수량 [−][+] 한 번에 움직이는 양. g 10, ml 50(음료 한 모금~반 컵), 나머지 0.5.
+const qtyStep = (unit) => (unit === "g" ? 10 : unit === "ml" ? 50 : 0.5);
+// 1컵 = 200ml(한국 계량컵). 컵↔ml 을 바꿀 때 양이 그대로 유지되게 환산한다.
+const CUP_ML = 200;
 
 // 로컬 item 에 붙일 고유 id 생성기 (React key 용). 브라우저 전용이라 Date.now 사용 가능.
 let _itemSeq = 0;
@@ -452,19 +457,41 @@ function Diet() {
 
   function updateItemUnit(id, unit) {
     setItems((prev) =>
-      prev.map((it) =>
-        it.id === id ? { ...it, unit, needsReestimation: true } : it
-      )
+      prev.map((it) => {
+        if (it.id !== id || it.unit === unit) return it;
+        const q = num(it.quantity);
+        // 컵 ↔ ml 은 같은 양을 단위만 바꿔 적는 것 — 영양소 그대로, AI 재추정 불필요
+        if (it.unit === "컵" && unit === "ml") {
+          return { ...it, unit, quantity: Math.max(10, Math.round((q * CUP_ML) / 10) * 10) };
+        }
+        if (it.unit === "ml" && unit === "컵") {
+          return { ...it, unit, quantity: Math.max(0.1, round1(q / CUP_ML)) };
+        }
+        // 그 밖의 단위 → ml: '1개' 가 '1ml' 가 되면 거의 0kcal 로 재추정되므로 1개≈1컵(200ml)으로 잡는다
+        let quantity = q;
+        if (unit === "ml" && it.unit !== "g") quantity = Math.max(50, Math.round((q * CUP_ML) / 50) * 50);
+        // ml → 세는 단위: 200ml ≈ 1, 0.5 단위로
+        if (it.unit === "ml" && unit !== "g") quantity = Math.max(0.5, Math.round(q / CUP_ML / 0.5) * 0.5);
+        return { ...it, unit, quantity, needsReestimation: true };
+      })
     );
   }
 
-  // 수량 증감 — 영양소를 비례로 스케일(저장 시 재추정 불필요). g 는 10, 그 외 0.5 단위.
+  // 수량 증감 — 영양소를 비례로 스케일(저장 시 재추정 불필요).
+  // AI 가 0.4컵처럼 칸 사이 값을 주면 0.9, 1.4 로 어색하게 오르던 문제(2026-12-21 피드백) —
+  // 첫 누름에 가장 가까운 칸(0.5, 1, 1.5 …)으로 맞춘 뒤 한 칸씩 움직인다.
   function changeItemQty(id, dir) {
     setItems((prev) =>
       prev.map((it) => {
         if (it.id !== id) return it;
-        const step = it.unit === "g" ? 10 : 0.5;
-        const nextQty = Math.max(step, round1(it.quantity + dir * step));
+        const step = qtyStep(it.unit);
+        const q = num(it.quantity);
+        const k = q / step;
+        // 부동소수 오차(0.5/0.5=0.99999…) 때문에 아주 작은 여유를 둔다
+        let nextQty = dir > 0 ? (Math.floor(k + 1e-6) + 1) * step : (Math.ceil(k - 1e-6) - 1) * step;
+        if (nextQty < step) nextQty = Math.min(q, step); // 한 칸보다 적게는 안 내려간다(0.4 는 그대로)
+        nextQty = round1(nextQty);
+        if (nextQty === q) return it;
         const ratio = it.quantity > 0 ? nextQty / it.quantity : 1;
         return {
           ...it,
