@@ -1,14 +1,17 @@
 /* RecordDateNav.jsx: 식단/운동 기록 화면 상단의 날짜 이동 바.
  *
  *  ‹     9월 27일 (토) [어제] ⌄     ›
- *               [오늘로]
+ *             [↩ 오늘로 가기]
+ *
+ * '오늘로 가기'는 흰 바탕+노란 테두리 버튼, '어제'는 회색 이름표 — 둘이 같은 연노랑
+ * 알약 모양이라 버튼인지 모르겠다는 피드백(2026-12-21)으로 갈라 놓았다.
  *
  * 지난 날짜로는 제한 없이 이동한다(지난 식단 보기). 다만 기록은 최근 BACKFILL_DAYS 일까지만
  * 되므로 그보다 지난 날은 부모 화면이 보기 전용으로 그린다(isViewOnlyDate).
  * 가운데 날짜를 누르면 기기 달력이 떠서 먼 날짜로 바로 갈 수 있다.
  * 날짜 상태는 부모(Diet)가 들고 있어 식단/운동 토글을 오가도 같은 날짜가 유지된다.
  */
-import { ChevronDown } from "lucide-react";
+import { ChevronDown, Undo2 } from "lucide-react";
 import {
   addDays,
   dayWord,
@@ -66,7 +69,8 @@ function RecordDateNav({ value, onChange, disabled = false }) {
               onClick={() => onChange(today)}
               disabled={disabled}
             >
-              오늘로
+              <Undo2 size={14} strokeWidth={2.4} aria-hidden="true" />
+              오늘로 가기
             </button>
           </div>
         )}

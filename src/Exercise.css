@@ -72,7 +72,7 @@
   justify-content: center;
   gap: 4px;
   padding: 2px 0;
-  min-height: 50px; /* '오늘로' 줄이 없는 오늘도 같은 높이 — 날짜를 오갈 때 바가 출렁이지 않게 */
+  min-height: 56px; /* '오늘로' 줄이 없는 오늘도 같은 높이 — 날짜를 오갈 때 바가 출렁이지 않게 */
   position: relative; /* 투명 날짜 입력(.record-date-picker)을 이 영역 위에 겹친다 */
   align-self: stretch; /* 화살표 높이만큼 — 날짜를 누르는 영역이 글자 높이(18px)로 좁아지지 않게 */
 }
@@ -108,7 +108,7 @@
   margin-left: 6px;
   padding: 2px 8px;
   border-radius: 999px;
-  background: #F1ECDD;
+  background: #EEEEEE; /* '어제'는 회색 이름표 — 노란 테두리의 '오늘로 가기' 버튼과 헷갈리지 않게 */
   color: var(--text-sub);
   font-size: 12px;
   font-weight: 700;
@@ -129,16 +129,27 @@
   gap: 6px;
 }
 
+/* 이름표가 아니라 '누르는 것'으로 읽히게: 흰 바탕 + 노란 테두리 + 되돌아가기 화살표 */
 .record-date-today {
-  padding: 2px 10px;
-  border: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 28px;
+  padding: 4px 12px;
+  border: 1.5px solid var(--primary-strong);
   border-radius: 999px;
-  background: var(--primary-soft);
-  color: var(--primary-strong);
-  font-size: 12px;
+  background: var(--card-white);
+  color: #8A6A00;
+  font-size: 12.5px;
   font-weight: 700;
   white-space: nowrap;
   cursor: pointer;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+}
+
+.record-date-today:active {
+  transform: scale(0.96);
+  background: var(--primary-soft);
 }
 
 /* 헤더 — 뒤로가기 + 제목 (랭킹/리포트와 동일 패턴) */
