@@ -4,7 +4,9 @@
  * 몸무게는 선택 입력 — 서버가 show_weight=false(섭식 고위험군)를 주면 칸 자체를 숨긴다.
  * 띄울지 여부(due)는 서버(GET /api/motivation/status)가 정한다. "나중에"는 하루 동안만 미룬다.
  */
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { App as CapApp } from "@capacitor/app";
+import { isNativeApp } from "./health/healthData";
 import "./MotivationCheck.css";
 
 import { isSnoozed, snooze } from "./motivationSnooze";
@@ -53,18 +55,38 @@ function MotivationCheck() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState("");
 
+  // 앱을 켤 때 + 백그라운드에 있던 앱으로 돌아올 때마다 확인한다(2026-12-22).
+  // 폰은 앱을 닫아도 대개 살아 있어서, 켤 때만 보면 7일이 지나도 몇 주씩 안 뜰 수 있다.
+  const phaseRef = useRef(phase);
+  phaseRef.current = phase;
+
   useEffect(() => {
-    if (isSnoozed()) return;
     let cancelled = false;
-    fetch("/api/motivation/status", { credentials: "include" })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        if (cancelled || !data?.due) return;
-        setStatus(data);
-        setPhase("asking");
-      })
-      .catch(() => {}); // 못 불러오면 조용히 넘어간다(다음 진입 때 다시)
-    return () => { cancelled = true; };
+    const check = () => {
+      if (isSnoozed() || phaseRef.current !== "hidden") return;
+      // 다른 시트(건강 연결 안내 등)가 이미 떠 있으면 이번엔 넘어간다
+      if (document.querySelector(".mot-overlay")) return;
+      fetch("/api/motivation/status", { credentials: "include" })
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data) => {
+          if (cancelled || !data?.due || phaseRef.current !== "hidden") return;
+          setStatus(data);
+          setPhase("asking");
+        })
+        .catch(() => {}); // 못 불러오면 조용히 넘어간다(다음 진입 때 다시)
+    };
+    check();
+
+    const sub = isNativeApp()
+      ? CapApp.addListener("appStateChange", ({ isActive }) => { if (isActive) check(); })
+      : null;
+    const onVisible = () => { if (document.visibilityState === "visible") check(); };
+    if (!sub) document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      cancelled = true;
+      sub?.then((h) => h.remove()).catch(() => {});
+      document.removeEventListener("visibilitychange", onVisible);
+    };
   }, []);
 
   if (phase === "hidden" || !status) return null;
