@@ -952,3 +952,9 @@ button { font-family: inherit; cursor: pointer; }
 .badge-sleep-check.is-confirmed { background: #ecfdf5; color: #047857; }
 .sleep-check-edited { display: inline-flex; align-items: center; gap: 6px; }
 .sleep-check-app { font-size: 11px; line-height: 1.35; color: var(--muted); white-space: nowrap; text-align: left; }
+
+/* 동기 점검 탭 */
+.mc-delta { margin-left: 6px; font-size: 12px; color: var(--muted); }
+.mc-delta.up { color: #2e8b57; }
+.mc-delta.down { color: #c8674f; }
+.mc-baseline td { background: var(--bg-subtle, #faf8f3); color: var(--muted); }

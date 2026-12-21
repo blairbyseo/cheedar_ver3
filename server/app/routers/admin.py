@@ -14,6 +14,7 @@ from app.core.database import get_db
 from app.core.deps import get_current_admin
 from app.schemas.health import SLEEP_DETAIL_FIELDS
 from app.services.account import anonymize_user
+from app.services.motivation import admin_history as motivation_admin_history
 from app.services.sleep_raw_export import build_sleep_raw_xlsx
 from app.models.chat import ChatMessage, ChatRole
 from app.models.daily_sleep import DailySleep
@@ -37,6 +38,7 @@ from app.schemas.admin import (
     AdminInviteCodeCreateRequest,
     AdminInviteCodeItem,
     AdminInviteCodeUpdateRequest,
+    AdminMotivationHistory,
     AdminSurveyResponseItem,
     AdminHealthDailyRow,
     AdminHealthDay,
@@ -1165,6 +1167,17 @@ def get_user_points(
         .order_by(PointHistory.id.desc())
     )
     return list(db.execute(stmt).scalars())
+
+
+
+@router.get("/users/{user_id}/motivation", response_model=AdminMotivationHistory)
+def get_user_motivation(
+    user_id: int,
+    db: Session = Depends(get_db),
+) -> dict:
+    """특정 회원의 주 1회 동기 점검 기록 — 최신순 + 설문 때 답 + 다음 예정 시각."""
+    user = _get_user_or_404(user_id, db)
+    return motivation_admin_history(db, user)
 
 
 # -- 보상(현금) 지급 관리 ---------------------------------------------------

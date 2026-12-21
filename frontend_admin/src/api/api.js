@@ -78,6 +78,8 @@ export const api = {
   userMeals: (id) => request(`/admin/users/${id}/meals`),
   userChat: (id) => request(`/admin/users/${id}/chat-messages`),
   userPoints: (id) => request(`/admin/users/${id}/points`),
+  // 주 1회 동기 점검 — 기록(최신순) + 설문 때 답 + 다음 예정 시각
+  userMotivation: (id) => request(`/admin/users/${id}/motivation`),
   // 최근 days일 걸음수·수면 (기록 없는 날도 빈 줄로 포함)
   // 건강 데이터 수집 현황 — 날짜별·출처별 + 회원별 마지막 수신
   healthOverview: ({ days } = {}) => request(`/admin/health/overview${qs({ days })}`),

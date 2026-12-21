@@ -112,6 +112,55 @@ def checkin_status(db: Session, user: User) -> dict:
     }
 
 
+def _survey_with_baseline(db: Session, user_id: int) -> SurveyResponse | None:
+    """중요도·자신감(B-2-1·B-2-2)을 답한 가장 최근 완료 설문.
+
+    재설문은 B-2-1·B-2-2 를 다시 묻지 않으므로, 최근 설문이 아니라 이 문항을
+    답한 설문을 찾아야 '설문 때 답'이 나온다.
+    """
+    surveys = db.execute(
+        select(SurveyResponse)
+        .where(
+            SurveyResponse.user_id == user_id,
+            SurveyResponse.status == SurveyResponseStatus.COMPLETED,
+        )
+        .order_by(SurveyResponse.completed_at.desc())
+    ).scalars()
+    for s in surveys:
+        if _survey_baseline(s) is not None:
+            return s
+    return None
+
+
+def admin_history(db: Session, user: User) -> dict:
+    """관리자 회원 상세용 — 점검 기록 전체(최신순) + 설문 때 답 + 다음 예정 시각."""
+    checks = _last_checks(db, user.id, 10_000)
+    latest = latest_completed_survey(db, user.id)
+    base_survey = _survey_with_baseline(db, user.id)
+    baseline = _survey_baseline(base_survey)
+
+    next_due_at = None
+    if latest is not None and latest.completed_at is not None:
+        ref = checks[0].created_at if checks else latest.completed_at
+        next_due_at = ref + timedelta(days=CHECK_INTERVAL_DAYS)
+
+    return {
+        "survey_completed": latest is not None,
+        "eating_high_risk": eating_high_risk(latest),
+        "next_due_at": next_due_at,
+        "baseline": (
+            {
+                "importance": baseline["importance"],
+                "confidence": baseline["confidence"],
+                "answered_at": base_survey.completed_at,
+            }
+            if baseline and base_survey
+            else None
+        ),
+        "checks": checks,
+    }
+
+
 def record_check(
     db: Session,
     user: User,

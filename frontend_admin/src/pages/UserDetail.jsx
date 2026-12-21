@@ -19,6 +19,7 @@ const TABS = [
   { key: "activity", label: "채팅 · 포인트" },
   { key: "health", label: "걸음 · 수면" },
   { key: "survey", label: "설문" },
+  { key: "motivation", label: "동기 점검" },
   { key: "safety", label: "위험 신호" },
 ];
 
@@ -187,6 +188,7 @@ export default function UserDetail() {
           {tab === "activity" && <ActivityTab userId={userId} />}
           {tab === "health" && <HealthTab userId={userId} />}
           {tab === "survey" && <SurveyTab userId={userId} />}
+          {tab === "motivation" && <MotivationTab userId={userId} />}
           {tab === "safety" && <SafetyTab userId={userId} />}
         </>
       )}
@@ -658,6 +660,112 @@ function ReferenceSleep({ reference, phoneDays }) {
           </p>
         </>
       )}
+    </div>
+  );
+}
+
+// --- 동기 점검 탭 ----------------------------------------------------------
+// 주 1회 홈에서 묻는 중요도·자신감(0~10) + 선택 몸무게.
+// 설문(B-2-1·B-2-2) 때 답도 시각 순서대로 한 줄 끼워 넣는다 — 첫 점검의 비교 기준.
+
+function fmtDateTime(iso) {
+  if (!iso) return "—";
+  return new Date(iso).toLocaleString("ko-KR", {
+    year: "numeric", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit",
+  });
+}
+
+// 직전 값 대비 변화 — ▲2 / ▼1 / –
+function Delta({ now, prev }) {
+  if (now == null || prev == null) return null;
+  const d = now - prev;
+  if (d === 0) return <span className="mc-delta">–</span>;
+  return <span className={`mc-delta ${d > 0 ? "up" : "down"}`}>{d > 0 ? `▲${d}` : `▼${-d}`}</span>;
+}
+
+function MotivationTab({ userId }) {
+  const [data, setData] = useState(null);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    setData(null);
+    setError("");
+    api.userMotivation(userId).then(setData).catch((e) => setError(e.message));
+  }, [userId]);
+
+  if (error) return <p className="error-banner">{error}</p>;
+  if (!data) return <p className="muted">불러오는 중…</p>;
+
+  const checks = data.checks;
+  const base = data.baseline;
+  // 점검 + 설문 때 답을 최신순으로 — 각 줄의 변화는 바로 아래(더 오래된) 줄과 비교
+  const rows = [
+    ...checks.map((c) => ({ ...c, kind: "check", at: c.created_at })),
+    ...(base ? [{ ...base, id: "survey", kind: "survey", at: base.answered_at }] : []),
+  ].sort((a, b) => new Date(b.at) - new Date(a.at));
+  const last = checks[0];
+  const nextDue = data.next_due_at ? new Date(data.next_due_at) : null;
+
+  return (
+    <div className="health-tab">
+      <div className="health-summary">
+        <Stat label="응답 횟수" value={`${checks.length}회`} />
+        <Stat label="마지막 응답" value={last ? new Date(last.created_at).toLocaleDateString("ko-KR") : "—"} />
+        <Stat
+          label="다음 예정"
+          value={
+            !data.survey_completed
+              ? "설문 미완료"
+              : nextDue <= new Date()
+                ? "지금 뜰 차례"
+                : nextDue.toLocaleDateString("ko-KR")
+          }
+        />
+        <Stat label="최근 중요도 · 자신감" value={last ? `${last.importance} · ${last.confidence}` : "—"} />
+      </div>
+
+      {!data.survey_completed && (
+        <p className="muted health-note">사전설문을 완료하지 않아 동기 점검 창이 뜨지 않아요.</p>
+      )}
+      {data.eating_high_risk && (
+        <p className="muted health-note">섭식 고위험군이라 몸무게 칸은 보이지 않아요.</p>
+      )}
+
+      {rows.length === 0 ? (
+        <p className="muted">동기 점검 기록이 없어요.</p>
+      ) : (
+        <div className="table-wrap table-scroll">
+          <table className="data-table health-table">
+            <thead>
+              <tr>
+                <th>응답 시각</th>
+                <th className="num">중요도</th>
+                <th className="num">자신감</th>
+                <th className="num">몸무게</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((r, i) => {
+                const prev = rows[i + 1];
+                return (
+                  <tr key={r.id} className={r.kind === "survey" ? "mc-baseline" : undefined}>
+                    <td>
+                      {fmtDateTime(r.at)}
+                      {r.kind === "survey" && <span className="muted"> (설문 때 답)</span>}
+                    </td>
+                    <td className="num">{r.importance ?? "—"} <Delta now={r.importance} prev={prev?.importance} /></td>
+                    <td className="num">{r.confidence ?? "—"} <Delta now={r.confidence} prev={prev?.confidence} /></td>
+                    <td className="num">{r.weight_kg != null ? `${r.weight_kg}kg` : "—"}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+      <p className="muted health-note">
+        창은 마지막 응답(없으면 설문 완료) 7일 뒤부터 앱을 켜거나 앱으로 돌아올 때 떠요. '나중에'를 누른 기록은 남지 않아요.
+      </p>
     </div>
   );
 }

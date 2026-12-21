@@ -345,3 +345,32 @@ class AdminHealthOverview(BaseModel):
     sleep_compare: list[AdminSleepCompareRow] = []
     # 건강 앱 걸음수가 있는 날 — 최신 날짜부터. 휴대폰 센서 걸음수와 견주어 보는 용도
     steps_compare: list[AdminStepsCompareRow] = []
+
+
+class AdminMotivationCheckItem(BaseModel):
+    """동기 점검 1회 응답."""
+
+    id: int
+    importance: int                       # 0~10
+    confidence: int                       # 0~10
+    weight_kg: float | None = None
+    created_at: datetime
+
+    class Config:
+        from_attributes = True
+
+
+class AdminMotivationBaseline(BaseModel):
+    """사전설문 때 답한 중요도·자신감(B-2-1·B-2-2) — 첫 비교 기준."""
+
+    importance: int | None = None
+    confidence: int | None = None
+    answered_at: datetime | None = None
+
+
+class AdminMotivationHistory(BaseModel):
+    survey_completed: bool                # False 면 동기 점검 창이 뜨지 않는다
+    eating_high_risk: bool                # True 면 몸무게 칸을 숨긴다
+    next_due_at: datetime | None = None   # 다음에 창이 뜰 수 있는 시각(이후 첫 앱 실행 때)
+    baseline: AdminMotivationBaseline | None = None
+    checks: list[AdminMotivationCheckItem]  # 최신순
