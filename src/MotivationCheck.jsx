@@ -41,9 +41,40 @@ function formatSleep(minutes) {
 // 지난 점수 대비 변화 문구 (존댓말·비판단)
 function trendText(prev, now) {
   if (prev == null) return "처음 기록했어요";
-  if (now > prev) return "조금 올라왔어요";
-  if (now < prev) return "조금 내려왔어요. 괜찮아요, 천천히 가요";
+  if (now > prev) return "지난번보다 올라왔어요";
+  if (now < prev) return "지난번보다 내려왔어요. 천천히 가요";
   return "지난번과 같아요";
+}
+
+// 첫 기록 대비 체중 변화 — 늘고 준 것을 칭찬하거나 걱정하지 않고 사실만 적는다
+function weightText(values) {
+  if (values.length < 2) return "처음 기록했어요";
+  const diff = Math.round((values[values.length - 1] - values[0]) * 10) / 10;
+  if (diff === 0) return "처음과 같아요";
+  return `처음보다 ${Math.abs(diff)}kg ${diff > 0 ? "늘었어요" : "줄었어요"}`;
+}
+
+// 결과 한 칸 — 첫 기록부터 이번까지 '8 → 7 → 7' 로 모두 이어서 보여준다
+function ResultRow({ label, values, unit = "", note }) {
+  return (
+    <li>
+      <div className="mot-result-head">
+        <span className="mot-result-label">{label}</span>
+        <span className="mot-result-trend">{note}</span>
+      </div>
+      <p className="mot-result-flow">
+        {values.map((v, i) => {
+          const isLast = i === values.length - 1;
+          return (
+            <span className="mot-result-step" key={i}>
+              {isLast ? <strong>{v}{unit}</strong> : v}
+              {!isLast && <span className="mot-result-arrow" aria-label="다음">→</span>}
+            </span>
+          );
+        })}
+      </p>
+    </li>
+  );
 }
 
 function MotivationCheck() {
@@ -58,7 +89,7 @@ function MotivationCheck() {
   // 앱을 켤 때 + 백그라운드에 있던 앱으로 돌아올 때마다 확인한다(2026-12-22).
   // 폰은 앱을 닫아도 대개 살아 있어서, 켤 때만 보면 7일이 지나도 몇 주씩 안 뜰 수 있다.
   const phaseRef = useRef(phase);
-  phaseRef.current = phase;
+  useEffect(() => { phaseRef.current = phase; }, [phase]);
 
   useEffect(() => {
     let cancelled = false;
@@ -71,6 +102,11 @@ function MotivationCheck() {
         .then((data) => {
           if (cancelled || !data?.due || phaseRef.current !== "hidden") return;
           setStatus(data);
+          // 앱이 몇 주씩 살아 있을 수 있다 — 지난번에 고른 점수·몸무게가 남지 않게 비우고 연다
+          setScores({ importance: null, confidence: null });
+          setWeight("");
+          setResult(null);
+          setError("");
           setPhase("asking");
         })
         .catch(() => {}); // 못 불러오면 조용히 넘어간다(다음 진입 때 다시)
@@ -220,17 +256,26 @@ function MotivationCheck() {
             <ul className="mot-result">
               {QUESTIONS.map((q) => {
                 const before = result.previous?.[q.key];
+                const now = result[q.key];
                 return (
-                  <li key={q.key}>
-                    <span className="mot-result-label">{q.label}</span>
-                    <span className="mot-result-score">
-                      {before != null ? `${before} → ` : ""}
-                      <strong>{result[q.key]}</strong>
-                    </span>
-                    <span className="mot-result-trend">{trendText(before, result[q.key])}</span>
-                  </li>
+                  <ResultRow
+                    key={q.key}
+                    label={q.label}
+                    // 서버가 아직 이력을 안 주면(구버전) 지난번 → 이번만
+                    values={result.history?.[q.key] ?? [before, now].filter((v) => v != null)}
+                    note={trendText(before, now)}
+                  />
                 );
               })}
+              {/* 이번에 몸무게를 적은 사람에게만 — 서버가 목록을 비워 주면 숨긴다 */}
+              {result.history?.weight_kg?.length > 0 && (
+                <ResultRow
+                  label="몸무게"
+                  values={result.history.weight_kg}
+                  unit="kg"
+                  note={weightText(result.history.weight_kg)}
+                />
+              )}
             </ul>
             <p className="mot-sub">체다가 대화할 때 참고할게요. 다음 주에 또 같이 봐요!</p>
             <div className="mot-actions">

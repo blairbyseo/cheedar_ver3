@@ -15,12 +15,13 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models.motivation import MotivationCheck
-from app.models.survey import SurveyResponse, SurveyResponseStatus
+from app.models.survey import SurveyKind, SurveyResponse, SurveyResponseStatus
 from app.models.user import User
 from app.services.sleep_context import recent_avg_sleep_minutes
 from app.services.steps_context import recent_avg_steps
 
 CHECK_INTERVAL_DAYS = 7
+ALL_CHECKS = 10_000  # 주 1회라 사실상 전부
 # 채팅에 반영하는 점검 결과의 유효 기간 — 너무 오래된 점수로 대하지 않기.
 CONTEXT_MAX_AGE_DAYS = 30
 
@@ -112,32 +113,72 @@ def checkin_status(db: Session, user: User) -> dict:
     }
 
 
-def _survey_with_baseline(db: Session, user_id: int) -> SurveyResponse | None:
-    """중요도·자신감(B-2-1·B-2-2)을 답한 가장 최근 완료 설문.
+def _onboarding_survey(db: Session, user_id: int) -> SurveyResponse | None:
+    """첫 사전설문(완료) — 점수·체중 변화의 출발점.
 
-    재설문은 B-2-1·B-2-2 를 다시 묻지 않으므로, 최근 설문이 아니라 이 문항을
-    답한 설문을 찾아야 '설문 때 답'이 나온다.
+    재설문은 쓰지 않는다. 재설문의 B-2-1·B-2-2 는 직전 동기 점검 점수를, B-1(몸무게)은
+    프로필 값을 자동으로 채운 것이라 새로 답한 기록이 아니다(survey/recurring.py).
     """
-    surveys = db.execute(
+    return db.execute(
         select(SurveyResponse)
         .where(
             SurveyResponse.user_id == user_id,
             SurveyResponse.status == SurveyResponseStatus.COMPLETED,
+            SurveyResponse.kind == SurveyKind.ONBOARDING,
         )
-        .order_by(SurveyResponse.completed_at.desc())
-    ).scalars()
-    for s in surveys:
-        if _survey_baseline(s) is not None:
-            return s
-    return None
+        .order_by(SurveyResponse.completed_at.asc())
+        .limit(1)
+    ).scalar_one_or_none()
+
+
+def _survey_weight(survey: SurveyResponse | None) -> float | None:
+    """사전설문 B-1 에 적은 몸무게(kg). 없거나 범위를 벗어나면 None."""
+    body = (survey.answers or {}).get("B-1") if survey else None
+    if not isinstance(body, dict):
+        return None
+    try:
+        weight = float(body.get("weight"))
+    except (TypeError, ValueError):
+        return None
+    return weight if 20 <= weight <= 300 else None
+
+
+def _start_point(survey: SurveyResponse | None) -> dict | None:
+    """사전설문 때 점수·몸무게. 셋 다 없으면 None."""
+    scores = _survey_baseline(survey) or {}
+    point = {
+        "importance": scores.get("importance"),
+        "confidence": scores.get("confidence"),
+        "weight_kg": _survey_weight(survey),
+    }
+    return point if any(v is not None for v in point.values()) else None
+
+
+def _change_history(db: Session, user_id: int, include_weight: bool) -> dict:
+    """첫 사전설문 → 모든 점검의 값을 오래된 순으로. 안 적은 값은 건너뛴다."""
+    start = _start_point(_onboarding_survey(db, user_id))
+    points = [start] if start else []
+    points += [
+        {"importance": c.importance, "confidence": c.confidence, "weight_kg": c.weight_kg}
+        for c in reversed(_last_checks(db, user_id, ALL_CHECKS))
+    ]
+
+    def _values(key: str) -> list:
+        return [p[key] for p in points if p[key] is not None]
+
+    return {
+        "importance": _values("importance"),
+        "confidence": _values("confidence"),
+        "weight_kg": _values("weight_kg") if include_weight else [],
+    }
 
 
 def admin_history(db: Session, user: User) -> dict:
     """관리자 회원 상세용 — 점검 기록 전체(최신순) + 설문 때 답 + 다음 예정 시각."""
-    checks = _last_checks(db, user.id, 10_000)
+    checks = _last_checks(db, user.id, ALL_CHECKS)
     latest = latest_completed_survey(db, user.id)
-    base_survey = _survey_with_baseline(db, user.id)
-    baseline = _survey_baseline(base_survey)
+    first = _onboarding_survey(db, user.id)
+    start = _start_point(first)
 
     next_due_at = None
     if latest is not None and latest.completed_at is not None:
@@ -148,15 +189,7 @@ def admin_history(db: Session, user: User) -> dict:
         "survey_completed": latest is not None,
         "eating_high_risk": eating_high_risk(latest),
         "next_due_at": next_due_at,
-        "baseline": (
-            {
-                "importance": baseline["importance"],
-                "confidence": baseline["confidence"],
-                "answered_at": base_survey.completed_at,
-            }
-            if baseline and base_survey
-            else None
-        ),
+        "baseline": {**start, "answered_at": first.completed_at} if start else None,
         "checks": checks,
     }
 
@@ -191,6 +224,8 @@ def record_check(
         "importance": importance,
         "confidence": confidence,
         "previous": previous,
+        # 체중 흐름은 이번에 몸무게를 적은 사람에게만 — 건너뛴 사람에게 굳이 보여주지 않는다.
+        "history": _change_history(db, user.id, include_weight=weight_kg is not None),
     }
 
 

@@ -37,10 +37,19 @@ class MotivationCheckIn(BaseModel):
     weight_kg: float | None = Field(default=None, ge=20, le=300)
 
 
+class ChangeHistory(BaseModel):
+    """첫 사전설문 → 이번 점검까지의 값(오래된 순)."""
+    importance: list[int] = []
+    confidence: list[int] = []
+    # 이번에 몸무게를 적었을 때만 채운다(고위험군은 항상 빈 목록)
+    weight_kg: list[float] = []
+
+
 class MotivationCheckResult(BaseModel):
     importance: int
     confidence: int
     previous: PreviousScores | None = None
+    history: ChangeHistory
 
 
 @router.get("/status", response_model=MotivationStatus)

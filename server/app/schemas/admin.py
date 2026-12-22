@@ -361,10 +361,11 @@ class AdminMotivationCheckItem(BaseModel):
 
 
 class AdminMotivationBaseline(BaseModel):
-    """사전설문 때 답한 중요도·자신감(B-2-1·B-2-2) — 첫 비교 기준."""
+    """첫 사전설문 때 답한 중요도·자신감(B-2-1·B-2-2)·몸무게(B-1) — 변화의 출발점."""
 
     importance: int | None = None
     confidence: int | None = None
+    weight_kg: float | None = None
     answered_at: datetime | None = None
 
 

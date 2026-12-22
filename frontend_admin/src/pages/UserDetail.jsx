@@ -666,7 +666,7 @@ function ReferenceSleep({ reference, phoneDays }) {
 
 // --- 동기 점검 탭 ----------------------------------------------------------
 // 주 1회 홈에서 묻는 중요도·자신감(0~10) + 선택 몸무게.
-// 설문(B-2-1·B-2-2) 때 답도 시각 순서대로 한 줄 끼워 넣는다 — 첫 점검의 비교 기준.
+// 첫 사전설문 때 답도 한 줄 넣는다 — 변화의 출발점(재설문 값은 자동 복사라 쓰지 않음).
 
 function fmtDateTime(iso) {
   if (!iso) return "—";
@@ -676,11 +676,33 @@ function fmtDateTime(iso) {
 }
 
 // 직전 값 대비 변화 — ▲2 / ▼1 / –
-function Delta({ now, prev }) {
+// neutral: 체중처럼 늘고 주는 게 좋고 나쁨이 아닌 값 — 색을 입히지 않는다
+function Delta({ now, prev, neutral = false }) {
   if (now == null || prev == null) return null;
-  const d = now - prev;
+  const d = Math.round((now - prev) * 10) / 10;
   if (d === 0) return <span className="mc-delta">–</span>;
-  return <span className={`mc-delta ${d > 0 ? "up" : "down"}`}>{d > 0 ? `▲${d}` : `▼${-d}`}</span>;
+  const tone = neutral ? "" : d > 0 ? " up" : " down";
+  return <span className={`mc-delta${tone}`}>{d > 0 ? `▲${d}` : `▼${-d}`}</span>;
+}
+
+// 첫 기록부터 지금까지 '92 → 90.5 → 90kg' 로 한 줄에
+function ChangeFlow({ label, values, unit = "", neutral = false }) {
+  if (values.length === 0) return null;
+  const now = values[values.length - 1];
+  return (
+    <div className="mc-flow">
+      <span className="mc-flow-label">{label}</span>
+      <span className="mc-flow-values">
+        {values.slice(0, -1).map((v, i) => <span key={i}>{v} → </span>)}
+        <strong>{now}{unit}</strong>
+      </span>
+      {values.length > 1 && (
+        <span className="mc-flow-total">
+          처음 대비 <Delta now={now} prev={values[0]} neutral={neutral} />
+        </span>
+      )}
+    </div>
+  );
 }
 
 function MotivationTab({ userId }) {
@@ -704,6 +726,11 @@ function MotivationTab({ userId }) {
     ...(base ? [{ ...base, id: "survey", kind: "survey", at: base.answered_at }] : []),
   ].sort((a, b) => new Date(b.at) - new Date(a.at));
   const last = checks[0];
+  // 누적 흐름(오래된 순) — 안 적은 값은 건너뛴다
+  const flowOf = (key) => rows.map((r) => r[key]).filter((v) => v != null).reverse();
+  const weights = flowOf("weight_kg");
+  // 몸무게는 비운 주가 많아, 바로 아래 줄이 아니라 '마지막으로 적은 값'과 비교한다
+  const prevWeight = (i) => rows.slice(i + 1).find((r) => r.weight_kg != null)?.weight_kg;
   const nextDue = data.next_due_at ? new Date(data.next_due_at) : null;
 
   return (
@@ -722,7 +749,25 @@ function MotivationTab({ userId }) {
           }
         />
         <Stat label="최근 중요도 · 자신감" value={last ? `${last.importance} · ${last.confidence}` : "—"} />
+        <Stat
+          label="체중 변화 (처음 대비)"
+          value={
+            weights.length > 1
+              ? `${(weights[weights.length - 1] - weights[0]).toLocaleString("ko-KR", {
+                  maximumFractionDigits: 1, signDisplay: "exceptZero",
+                })}kg`
+              : "—"
+          }
+        />
       </div>
+
+      {rows.length > 0 && (
+        <div className="mc-flows">
+          <ChangeFlow label="중요도" values={flowOf("importance")} />
+          <ChangeFlow label="자신감" values={flowOf("confidence")} />
+          <ChangeFlow label="몸무게" values={weights} unit="kg" neutral />
+        </div>
+      )}
 
       {!data.survey_completed && (
         <p className="muted health-note">사전설문을 완료하지 않아 동기 점검 창이 뜨지 않아요.</p>
@@ -751,11 +796,14 @@ function MotivationTab({ userId }) {
                   <tr key={r.id} className={r.kind === "survey" ? "mc-baseline" : undefined}>
                     <td>
                       {fmtDateTime(r.at)}
-                      {r.kind === "survey" && <span className="muted"> (설문 때 답)</span>}
+                      {r.kind === "survey" && <span className="muted"> (첫 사전설문)</span>}
                     </td>
                     <td className="num">{r.importance ?? "—"} <Delta now={r.importance} prev={prev?.importance} /></td>
                     <td className="num">{r.confidence ?? "—"} <Delta now={r.confidence} prev={prev?.confidence} /></td>
-                    <td className="num">{r.weight_kg != null ? `${r.weight_kg}kg` : "—"}</td>
+                    <td className="num">
+                      {r.weight_kg != null ? `${r.weight_kg}kg` : "—"}{" "}
+                      <Delta now={r.weight_kg} prev={prevWeight(i)} neutral />
+                    </td>
                   </tr>
                 );
               })}
