@@ -5,6 +5,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
+from app.core.scope import peer_clause
 from app.core.deps import get_current_user
 from app.models.points import PointHistory
 from app.models.user import User
@@ -88,14 +89,18 @@ def ranking(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> RankingResponse:
-    """전체 환자를 XP 내림차순으로 정렬한 랭킹 (상위 100명).
+    """나와 같은 묶음의 환자를 XP 내림차순으로 정렬한 랭킹 (상위 100명).
+
+    묶음 = 같은 기관끼리, 또는 기관 없는(기존) 회원끼리 (app/core/scope.py peer_clause).
+    기관 환자와 기존 참여자가 서로의 랭킹에 보이지 않는다.
 
     랭킹 기준은 CP 가 아니라 XP — XP 는 누적값이라 '꾸준함'을 반영한다.
     동점일 때는 먼저 가입한(=id 가 작은) 환자가 위로 간다.
     """
+    peers = peer_clause(db, current_user)
     rows = db.execute(
         select(User.id, User.user_id, User.xp, User.profile_image_path)
-        .where(User.deleted_at.is_(None))  # 탈퇴 계정은 랭킹에 안 보인다
+        .where(User.deleted_at.is_(None), peers)  # 탈퇴 계정은 랭킹에 안 보인다
         .order_by(User.xp.desc(), User.id.asc())
         .limit(RANKING_LIMIT)
     ).all()
@@ -118,7 +123,7 @@ def ranking(
         higher = db.execute(
             select(func.count())
             .select_from(User)
-            .where(User.xp > current_user.xp, User.deleted_at.is_(None))
+            .where(User.xp > current_user.xp, User.deleted_at.is_(None), peers)
         ).scalar_one()
         me = RankingEntry(
             rank=higher + 1,

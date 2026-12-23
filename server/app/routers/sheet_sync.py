@@ -8,6 +8,9 @@
 - 수면확인: 회원이 아침 확인 질문에 답한 밤만 — "고침"(시각을 고침) 또는 "맞음"(앱 값이 맞다고 함).
   앱이 잰 값과 회원 기준 값, 그 차이(분)를 나란히 둔다. 매번 통째로 다시 쓴다(2026-12-17)
 
+기관 분리: 기관에 속한 회원(user_sites 에 행이 있는 회원)은 어느 시트에도 넣지 않는다
+(app/core/scope.py no_site_clause). 이 시트는 기존 운영팀의 것이기 때문이다.
+
 보안: 관리자 로그인 대신 비밀 토큰(X-Sync-Token)으로 연다. 토큰은 시트 편집자에게 보일 수
 있으므로, 이 주소는 **시트에 이미 보이는 값만** 돌려준다(이메일·채팅·설문 등은 절대 넣지 않는다).
 """
@@ -23,6 +26,7 @@ from sqlalchemy.orm import Session, undefer
 
 from app.core.config import get_settings
 from app.core.database import get_db
+from app.core.scope import no_site_clause
 from app.models.daily_sleep import DailySleep
 from app.models.daily_steps import DailySteps
 from app.models.sleep_empty_night import SleepEmptyNight
@@ -183,7 +187,7 @@ def sheet_sync(
 
     users = db.execute(
         select(User)
-        .where(User.deleted_at.is_(None))
+        .where(User.deleted_at.is_(None), no_site_clause())
         .order_by(User.xp.desc(), User.id.asc())
     ).scalars().all()
     by_id = {u.id: u for u in users}
@@ -353,6 +357,7 @@ def _raw_nights(db: Session, pairs: list[tuple[int, DateType]] | None = None, wi
             .join(User, User.id == model.user_id)
             .where(
                 User.deleted_at.is_(None),
+                no_site_clause(),
                 model.sensor_series.is_not(None),
                 # JSON 안의 null 로 저장된 밤(예전 앱)도 기록이 없는 밤이다
                 cast(model.sensor_series, Text) != "null",
@@ -391,7 +396,7 @@ def sleep_raw_list(
 ) -> dict:
     """시트4 에 있어야 할 밤 목록과 버전. 시트는 버전이 바뀐 밤만 지우고 다시 받는다."""
     _check_token(x_sync_token)
-    users = {u.id: u.user_id for u in db.execute(select(User).where(User.deleted_at.is_(None))).scalars()}
+    users = {u.id: u.user_id for u in db.execute(select(User).where(User.deleted_at.is_(None), no_site_clause())).scalars()}
     nights = [
         {"key": f"{users[uid]}|{day.isoformat()}", "uid": uid, "day": day.isoformat(), "ver": _version(rows)}
         for (uid, day), rows in sorted(_raw_nights(db).items(), key=lambda kv: (kv[0][1], kv[0][0]))

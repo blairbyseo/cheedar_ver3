@@ -14,7 +14,8 @@ Cheddar_Team_26 의 admin_analytics.py 를 현재 스택(SQLAlchemy + 현재 모
 - Meal 에는 '건너뜀' 개념이 없어 요소별 통계에서 식사 skipped 는 항상 0.
 - created_at 이 timezone-aware(UTC 저장)라, 시간대별 집계는 KST 로 변환한다.
 
-모든 엔드포인트는 get_current_admin 으로 보호된다.
+모든 엔드포인트는 get_current_admin 으로 보호되고, 열람 범위(app/core/scope.py) 안의
+회원 기록만 집계한다 — 기관 계정은 자기 기관만, 운영팀은 기본으로 기관 회원 제외.
 """
 
 from __future__ import annotations
@@ -28,6 +29,7 @@ from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.deps import get_current_admin
+from app.core.scope import Scope, get_scope, site_gate
 from app.models.exercise import ExerciseLog
 from app.models.meal import Meal, MealType
 from app.models.telemetry import PageTimeLog, UserFlowLog
@@ -46,7 +48,7 @@ from app.schemas.analytics import (
 router = APIRouter(
     prefix="/api/admin/analytics",
     tags=["admin-analytics"],
-    dependencies=[Depends(get_current_admin)],
+    dependencies=[Depends(get_current_admin), Depends(site_gate)],
 )
 
 DAY_NAMES = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
@@ -73,23 +75,31 @@ def _resolve_range(
     return start, end
 
 
-def _day_activity(db: Session, day: DateType) -> ActivityDailyItem:
+def _day_activity(db: Session, day: DateType, scope: Scope) -> ActivityDailyItem:
     """특정 날짜의 활성 이용자 수와 기록 수(식단+운동)를 계산."""
     meal_user_ids = set(
-        db.execute(select(Meal.user_id).where(Meal.eaten_on == day)).scalars().all()
+        db.execute(
+            select(Meal.user_id).where(Meal.eaten_on == day, scope.clause(Meal.user_id))
+        ).scalars().all()
     )
     exercise_user_ids = set(
         db.execute(
-            select(ExerciseLog.user_id).where(ExerciseLog.done_on == day)
+            select(ExerciseLog.user_id).where(
+                ExerciseLog.done_on == day, scope.clause(ExerciseLog.user_id)
+            )
         ).scalars().all()
     )
     unique_users = len(meal_user_ids | exercise_user_ids)
 
     meal_count = db.scalar(
-        select(func.count(Meal.id)).where(Meal.eaten_on == day)
+        select(func.count(Meal.id)).where(
+            Meal.eaten_on == day, scope.clause(Meal.user_id)
+        )
     ) or 0
     exercise_count = db.scalar(
-        select(func.count(ExerciseLog.id)).where(ExerciseLog.done_on == day)
+        select(func.count(ExerciseLog.id)).where(
+            ExerciseLog.done_on == day, scope.clause(ExerciseLog.user_id)
+        )
     ) or 0
 
     day_name = DAY_NAMES[(day.weekday() + 1) % 7]
@@ -98,11 +108,13 @@ def _day_activity(db: Session, day: DateType) -> ActivityDailyItem:
     )
 
 
-def _daily_items(db: Session, start: DateType, end: DateType) -> list[ActivityDailyItem]:
+def _daily_items(
+    db: Session, start: DateType, end: DateType, scope: Scope
+) -> list[ActivityDailyItem]:
     items: list[ActivityDailyItem] = []
     current = start
     while current <= end:
-        items.append(_day_activity(db, current))
+        items.append(_day_activity(db, current, scope))
         current += timedelta(days=1)
     return items
 
@@ -112,10 +124,11 @@ def get_activity_weekly(
     from_date: DateType | None = Query(None, alias="from"),
     to_date: DateType | None = Query(None, alias="to"),
     db: Session = Depends(get_db),
+    scope: Scope = Depends(get_scope),
 ) -> ActivityWeeklyResponse:
     """주간 활동 통계: 날짜별 활성 이용자 수/기록 수. 미지정 시 최근 7일."""
     start, end = _resolve_range(from_date, to_date)
-    return ActivityWeeklyResponse(items=_daily_items(db, start, end))
+    return ActivityWeeklyResponse(items=_daily_items(db, start, end, scope))
 
 
 @router.get("/record-frequency", response_model=RecordFrequencyResponse)
@@ -124,12 +137,13 @@ def get_record_frequency(
     from_date: DateType | None = Query(None, alias="from"),
     to_date: DateType | None = Query(None, alias="to"),
     db: Session = Depends(get_db),
+    scope: Scope = Depends(get_scope),
 ) -> RecordFrequencyResponse:
     """기록 빈도 통계. breakdown: daily(날짜별)/element(요소별)/time(시간대별)."""
     start, end = _resolve_range(from_date, to_date)
 
     if breakdown == "daily":
-        return RecordFrequencyResponse(daily=_daily_items(db, start, end))
+        return RecordFrequencyResponse(daily=_daily_items(db, start, end, scope))
 
     if breakdown == "element":
         element_items: list[RecordFrequencyElementItem] = []
@@ -140,6 +154,7 @@ def get_record_frequency(
                     Meal.meal_type == meal_type,
                     Meal.eaten_on >= start,
                     Meal.eaten_on <= end,
+                    scope.clause(Meal.user_id),
                 )
             ) or 0
             element_items.append(
@@ -151,6 +166,7 @@ def get_record_frequency(
                 ExerciseLog.done_on >= start,
                 ExerciseLog.done_on <= end,
                 ExerciseLog.is_skipped.is_(False),
+                scope.clause(ExerciseLog.user_id),
             )
         ) or 0
         ex_skipped = db.scalar(
@@ -158,6 +174,7 @@ def get_record_frequency(
                 ExerciseLog.done_on >= start,
                 ExerciseLog.done_on <= end,
                 ExerciseLog.is_skipped.is_(True),
+                scope.clause(ExerciseLog.user_id),
             )
         ) or 0
         element_items.append(
@@ -168,12 +185,14 @@ def get_record_frequency(
     if breakdown == "time":
         hour_counts: dict[int, int] = {h: 0 for h in range(24)}
         # 식단 created_at + 운동 created_at 을 KST 시(hour)로 버킷팅.
-        for created_col, date_col in [
-            (Meal.created_at, Meal.eaten_on),
-            (ExerciseLog.created_at, ExerciseLog.done_on),
+        for created_col, date_col, user_col in [
+            (Meal.created_at, Meal.eaten_on, Meal.user_id),
+            (ExerciseLog.created_at, ExerciseLog.done_on, ExerciseLog.user_id),
         ]:
             timestamps = db.execute(
-                select(created_col).where(date_col >= start, date_col <= end)
+                select(created_col).where(
+                    date_col >= start, date_col <= end, scope.clause(user_col)
+                )
             ).scalars().all()
             for created_at in timestamps:
                 if created_at is None:
@@ -206,6 +225,7 @@ def get_page_time_stats(
     to_date: DateType | None = Query(None, alias="to"),
     limit: int = Query(50, ge=1, le=200),
     db: Session = Depends(get_db),
+    scope: Scope = Depends(get_scope),
 ) -> PageTimeStatsResponse:
     """페이지 경로별 소요시간 집계(평균/중앙값/백분위수). PageTimeLog 기반."""
     statement = (
@@ -218,7 +238,7 @@ def get_page_time_stats(
             func.percentile_cont(0.9).within_group(PageTimeLog.time_spent_seconds).label("p90"),
             func.percentile_cont(0.95).within_group(PageTimeLog.time_spent_seconds).label("p95"),
         )
-        .where(PageTimeLog.metric_type == "sample")
+        .where(PageTimeLog.metric_type == "sample", scope.clause(PageTimeLog.user_id))
         .group_by(PageTimeLog.page_path)
         .order_by(func.sum(PageTimeLog.time_spent_seconds).desc())
         .limit(limit)
@@ -254,6 +274,7 @@ def get_user_flow_edges(
     to_date: DateType | None = Query(None, alias="to"),
     limit: int = Query(200, ge=1, le=2000),
     db: Session = Depends(get_db),
+    scope: Scope = Depends(get_scope),
 ) -> UserFlowResponse:
     """사용자 동선 엣지(from_page -> to_page) 집계. Sankey 차트용."""
     statement = (
@@ -262,6 +283,7 @@ def get_user_flow_edges(
             UserFlowLog.to_page.label("to_page"),
             func.count(UserFlowLog.id).label("transition_count"),
         )
+        .where(scope.clause(UserFlowLog.user_id))
         .group_by(UserFlowLog.from_page, UserFlowLog.to_page)
         .order_by(func.count(UserFlowLog.id).desc())
         .limit(limit)

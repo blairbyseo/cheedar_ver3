@@ -71,6 +71,8 @@ class AdminUserListItem(BaseModel):
     xp: int
     cp: int
     is_admin: bool
+    # 소속 기관 코드. 기관 없는(기존) 회원이면 None. 기관 계정에게는 내려 주지 않는다.
+    site_code: str | None = None
     meal_count: int       # 이 회원이 기록한 총 식단 수
     chat_count: int       # 이 회원이 직접 보낸 채팅(user 발화) 수
     last_platform: str | None = None  # 마지막 접속 기기: ios | android | web
@@ -106,6 +108,8 @@ class AdminUserDetail(BaseModel):
     xp: int
     cp: int
     is_admin: bool
+    # 소속 기관 코드. 기관 없는(기존) 회원이면 None. 기관 계정에게는 내려 주지 않는다.
+    site_code: str | None = None
     last_platform: str | None = None  # 마지막 접속 기기: ios | android | web
     last_active_at: datetime | None = None  # 최근 사용 시각
     created_at: datetime
@@ -137,6 +141,8 @@ class AdminInviteCodeItem(BaseModel):
     created_at: datetime
     # 지금 이 코드로 가입할 수 있는지 (정원·기간·활성 상태를 모두 반영)
     usable: bool
+    # 기관 초대코드면 그 기관 코드 — 이 코드로 가입한 회원이 그 기관 소속이 된다.
+    site_code: str | None = None
 
 
 class AdminInviteCodeCreateRequest(BaseModel):
@@ -150,6 +156,8 @@ class AdminInviteCodeCreateRequest(BaseModel):
     label: str | None = None
     max_uses: int | None = None
     expires_at: datetime | None = None
+    # 슈퍼 전용: 기관 코드를 주면 기관 초대코드가 된다.
+    site_code: str | None = None
 
 
 class AdminInviteCodeUpdateRequest(BaseModel):
@@ -375,3 +383,49 @@ class AdminMotivationHistory(BaseModel):
     next_due_at: datetime | None = None   # 다음에 창이 뜰 수 있는 시각(이후 첫 앱 실행 때)
     baseline: AdminMotivationBaseline | None = None
     checks: list[AdminMotivationCheckItem]  # 최신순
+
+
+# -- 기관 분리 --------------------------------------------------------------
+
+class AdminSiteBrief(BaseModel):
+    code: str
+    name: str
+
+
+class AdminScopeOut(BaseModel):
+    """로그인한 관리자 계정의 종류와 범위 — 관리자 화면이 메뉴를 가르는 데 쓴다."""
+
+    kind: str  # site | staff | super
+    # 기관 계정이면 자기 기관. 운영팀·슈퍼면 None.
+    site: AdminSiteBrief | None = None
+    # 운영팀·슈퍼가 "함께 보기"로 고를 수 있는 기관들. 기관 계정에게는 빈 목록.
+    sites: list[AdminSiteBrief] = []
+
+
+class AdminSiteItem(BaseModel):
+    code: str
+    name: str
+    member_count: int
+    admin_accounts: list[str]  # 이 기관 관리자 계정의 아이디
+    invite_codes: list[str]  # 이 기관 초대코드
+    created_at: datetime
+
+
+class AdminSiteCreateRequest(BaseModel):
+    code: str
+    name: str
+
+
+class AdminSiteUpdateRequest(BaseModel):
+    name: str
+
+
+class AdminSiteMemberRequest(BaseModel):
+    # 옮길 기관 코드. None 이면 기관에서 뗀다(기존 회원으로 돌아간다).
+    site_code: str | None = None
+
+
+class AdminSiteMemberOut(BaseModel):
+    id: int
+    user_id: str
+    site_code: str | None

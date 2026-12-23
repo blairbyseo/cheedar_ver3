@@ -967,3 +967,24 @@ button { font-family: inherit; cursor: pointer; }
 .mc-flow-values { flex: 1; min-width: 0; color: var(--muted); font-variant-numeric: tabular-nums; }
 .mc-flow-values strong { color: var(--text, #1b2440); }
 .mc-flow-total { flex-shrink: 0; font-size: 12px; color: var(--muted); }
+
+/* 기관 분리 (2026-12-23) — 운영팀의 "○○ 포함" 체크박스, 회원 옆 기관 표시, 기관 관리 화면 */
+.include-sites-bar {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px;
+  margin-bottom: 16px; padding: 10px 16px;
+  background: var(--card, #fff); border: 1px solid var(--border-light); border-radius: 12px; font-size: 14px;
+}
+.include-sites-label { font-weight: 700; }
+.include-sites-item { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+.include-sites-hint { margin-left: auto; font-size: 12px; color: var(--muted); }
+.site-chip {
+  display: inline-flex; align-items: center; margin-left: 8px; padding: 2px 9px;
+  background: #e8eefb; color: #33508f; border-radius: 999px;
+  font-size: 11px; font-weight: 600; white-space: nowrap; vertical-align: middle;
+}
+.site-members { margin-top: 32px; }
+.site-members h2 { font-size: 18px; margin: 0 0 6px; }
+.site-member-search { display: flex; align-items: center; gap: 8px; margin: 12px 0; max-width: 420px; }
+.site-member-search input {
+  flex: 1; padding: 8px 12px; border: 1px solid var(--border-light); border-radius: 8px; font-size: 14px;
+}

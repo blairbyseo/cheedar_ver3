@@ -47,6 +47,12 @@ class InviteCode(Base):
     # 이 코드를 누구에게 줬는지 적어두는 메모 ("1차 참여자", "심사용" 등)
     label: Mapped[str | None] = mapped_column(String(80), nullable=True)
 
+    # 기관 코드(sites.code). 값이 있으면 이 코드로 가입한 회원이 그 기관 소속이 된다
+    # (가입 직후 user_sites 에 한 행). NULL 이면 일반 코드 — 기존과 같다.
+    site_code: Mapped[str | None] = mapped_column(
+        ForeignKey("sites.code"), nullable=True
+    )
+
     # 가입 가능 인원. NULL 이면 무제한.
     max_uses: Mapped[int | None] = mapped_column(Integer, nullable=True)
 

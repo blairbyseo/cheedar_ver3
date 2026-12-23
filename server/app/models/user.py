@@ -88,6 +88,26 @@ class User(Base):
         Boolean, nullable=False, server_default=text("false")
     )
 
+    # --- 관리자 계정 종류 (기관 분리, app/core/scope.py) ---------------------
+    # is_admin 이 True 인 계정에만 뜻이 있다.
+    #   admin_site_code 가 있으면  → 기관 계정: 그 기관 회원만 본다
+    #   없고 admin_role == 'super' → 슈퍼: 전부 + 기관 관리
+    #   없고 admin_role == 'staff' → 기존 운영팀 (기본값)
+    # API 로는 못 바꾸고 scripts/sites.py · make_admin.py 로만 바꾼다.
+    admin_role: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="staff", server_default=text("'staff'")
+    )
+    admin_site_code: Mapped[str | None] = mapped_column(
+        ForeignKey("sites.code"), nullable=True
+    )
+
+    @property
+    def admin_kind(self) -> str:
+        """관리자 계정 종류: 'site' | 'staff' | 'super' (is_admin 일 때만 뜻이 있다)."""
+        if self.admin_site_code:
+            return "site"
+        return "super" if self.admin_role == "super" else "staff"
+
     # --- 설문(Survey) 트리거 상태 ------------------------------------------
     # onboarded: 회원가입 직후 온보딩 설문을 완료했는지. False 면 로그인 시
     #   /api/survey/next 가 onboarding 설문을 띄운다.

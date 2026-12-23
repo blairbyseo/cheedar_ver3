@@ -12,6 +12,7 @@ from app.core.database import Base, get_db
 from app.main import app
 from app.models.daily_sleep import DailySleep
 from app.models.daily_steps import DailySteps
+from app.models.site import UserSite
 from app.models.user import User
 
 TOKEN = "t" * 40
@@ -29,7 +30,7 @@ def ctx(monkeypatch):
         "sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool
     )
     Base.metadata.create_all(
-        engine, tables=[User.__table__, DailySteps.__table__, DailySleep.__table__]
+        engine, tables=[User.__table__, UserSite.__table__, DailySteps.__table__, DailySleep.__table__]
     )
     monkeypatch.setattr(get_settings(), "sheet_sync_token", TOKEN)
     monkeypatch.setattr("app.routers.sheet_sync.datetime", _FixedDatetime)
@@ -171,7 +172,7 @@ def test_admin_links_requires_admin_and_returns_url(monkeypatch):
     monkeypatch.setattr(get_settings(), "google_sheet_url", url)
     client = TestClient(app)
     assert client.get("/api/admin/links").status_code == 401  # 비로그인
-    app.dependency_overrides[get_current_admin] = lambda: None
+    app.dependency_overrides[get_current_admin] = lambda: User(user_id="adm", is_admin=True, admin_role="staff")
     try:
         assert client.get("/api/admin/links").json() == {"google_sheet_url": url}
     finally:

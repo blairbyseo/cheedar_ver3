@@ -186,6 +186,7 @@ export default function InviteCodes() {
                   {usageText(it)} · 만료 {formatDate(it.expires_at)} · 발급{" "}
                   {formatDate(it.created_at)}
                   {!it.is_active && " · 차단됨"}
+                  {it.site_code && ` · 기관 코드(${it.site_code}) — 이 코드로 가입하면 그 기관 소속`}
                 </p>
               </div>
 

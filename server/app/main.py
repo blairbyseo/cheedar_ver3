@@ -7,6 +7,7 @@ from fastapi.staticfiles import StaticFiles
 from app.core.config import get_settings
 from app.routers import admin as admin_router
 from app.routers import admin_analytics as admin_analytics_router
+from app.routers import site_admin as site_admin_router
 from app.routers import auth as auth_router
 from app.routers import chat as chat_router
 from app.routers import emotion as emotion_router
@@ -53,6 +54,7 @@ app.include_router(survey_router.router)
 app.include_router(telemetry_router.router)
 app.include_router(admin_router.router)
 app.include_router(admin_analytics_router.router)
+app.include_router(site_admin_router.router)
 app.include_router(sheet_sync_router.router)
 
 

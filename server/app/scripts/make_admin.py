@@ -7,6 +7,9 @@
     docker exec cheddar-backend python -m app.scripts.make_admin <아이디>
     docker exec cheddar-backend python -m app.scripts.make_admin <아이디> --revoke
     docker exec cheddar-backend python -m app.scripts.make_admin --list
+
+여기서 승격한 계정은 운영팀(staff)이 된다. 슈퍼·기관 계정으로 바꾸거나 새로 만드는 일은
+app/scripts/sites.py (set-admin / add-admin) 가 한다.
 """
 from __future__ import annotations
 
@@ -49,7 +52,8 @@ def main() -> int:
             else:
                 print(f"관리자 {len(admins)}명:")
                 for u in admins:
-                    print(f"  - id={u.id}  user_id={u.user_id!r}  nickname={u.nickname!r}")
+                    kind = u.admin_kind + (f":{u.admin_site_code}" if u.admin_site_code else "")
+                    print(f"  - id={u.id}  user_id={u.user_id!r}  nickname={u.nickname!r}  종류={kind}")
             return 0
 
         if not args.user_id:
@@ -67,6 +71,10 @@ def main() -> int:
             return 0
 
         user.is_admin = target
+        if not target:
+            # 해제할 때 종류도 기본값으로 — 나중에 다시 승격해도 슈퍼·기관 범위가 되살아나지 않는다.
+            user.admin_role = "staff"
+            user.admin_site_code = None
         db.commit()
         verb = "관리자로 승격" if target else "관리자 권한 해제"
         print(f"✅ {user.user_id!r} (id={user.id}) — {verb} 완료.")

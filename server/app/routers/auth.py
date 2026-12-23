@@ -13,6 +13,7 @@ from app.core.deps import get_current_user
 from app.core.deps import set_auth_cookie as _set_auth_cookie
 from app.core.security import create_access_token, hash_password, verify_password
 from app.models.invite_code import InviteCode, normalize_code
+from app.models.site import UserSite
 from app.models.user import User
 from app.schemas.auth import (
     InviteCodeCheckRequest,
@@ -149,6 +150,18 @@ def _consume_invite_code(db: Session, raw_code: str | None) -> InviteCode:
     return invite
 
 
+def _add_new_user(db: Session, user: User, invite: InviteCode) -> None:
+    """새 계정을 세션에 넣고, 기관 초대코드로 가입했으면 그 기관에 붙인다(커밋은 부르는 쪽).
+
+    기관 소속은 user_sites 에 한 행으로 남는다 — 행이 없으면 기관 없는(기존) 회원이다.
+    계정과 소속이 같은 트랜잭션에 들어가므로 "가입은 됐는데 소속이 빠진" 상태가 생기지 않는다.
+    """
+    db.add(user)
+    if invite.site_code:
+        db.flush()  # user.id 를 받아야 소속 행을 만들 수 있다
+        db.add(UserSite(user_id=user.id, site_code=invite.site_code))
+
+
 def _find_or_create_user(
     db: Session,
     profile: kakao_service.KakaoProfile,
@@ -192,7 +205,7 @@ def _find_or_create_user(
         profile_image_path=kakao_image,
         invite_code_id=invite.id,
     )
-    db.add(user)
+    _add_new_user(db, user, invite)
     db.commit()
     db.refresh(user)
     return user
@@ -287,7 +300,7 @@ def apple_login(
             nickname=name or None,
             invite_code_id=invite.id,
         )
-        db.add(user)
+        _add_new_user(db, user, invite)
         db.commit()
         db.refresh(user)
 
@@ -345,8 +358,8 @@ def signup(
         weight_kg=payload.weight_kg,
         invite_code_id=invite.id,
     )
-    db.add(user)
     try:
+        _add_new_user(db, user, invite)
         db.commit()
     except IntegrityError:
         # 거의 동시에 같은 아이디를 선점당한 경우 — unique 인덱스가 막아준다

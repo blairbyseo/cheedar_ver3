@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session, undefer
 from app.core.config import get_settings
 from app.core.database import get_db
 from app.core.deps import get_current_admin
+from app.core.scope import Scope, get_scope, kind, normalize_site_code, site_gate
 from app.schemas.health import SLEEP_DETAIL_FIELDS
 from app.services.account import anonymize_user
 from app.services.motivation import admin_history as motivation_admin_history
@@ -28,6 +29,7 @@ from app.models.meal import Meal
 from app.models.points import PointHistory
 from app.models.reward import RewardClaim, RewardClaimStatus
 from app.models.safety import RiskLevel, SafetyEvent
+from app.models.site import Site, UserSite
 from app.models.survey import (
     SurveyResponse,
     SurveyResponseStatus,
@@ -67,10 +69,12 @@ from app.schemas.rewards import (
 )
 
 # 모든 엔드포인트가 get_current_admin 으로 보호된다 — 관리자가 아니면 403.
+# site_gate: 기관 계정은 허용 목록(scope.SITE_OPEN)에 있는 경로만, 자기 기관 회원만 본다.
+# 목록·집계 라우트는 거기에 더해 scope.clause() 로 쿼리를 가른다(운영팀의 '기본 숨김' 포함).
 router = APIRouter(
     prefix="/api/admin",
     tags=["admin"],
-    dependencies=[Depends(get_current_admin)],
+    dependencies=[Depends(get_current_admin), Depends(site_gate)],
 )
 
 # '오늘'을 한국 시간 기준으로 묶기 위한 타임존 (points 라우터와 동일 기준).
@@ -80,7 +84,7 @@ KST = timezone(timedelta(hours=9))
 # -- 바로가기 링크 -----------------------------------------------------------
 
 @router.get("/links")
-def admin_links() -> dict:
+def admin_links() -> dict:  # 기관 계정에게는 닫혀 있다 (SITE_OPEN 에 없음)
     """사이드바 바로가기 주소 — 공개 번들에 넣으면 안 되는 주소라 관리자에게만 내려준다."""
     return {"google_sheet_url": get_settings().google_sheet_url}
 
@@ -88,18 +92,26 @@ def admin_links() -> dict:
 # -- 대시보드 ---------------------------------------------------------------
 
 @router.get("/stats/dashboard", response_model=DashboardStats)
-def dashboard_stats(db: Session = Depends(get_db)) -> DashboardStats:
-    """상단 요약 카드용 숫자들을 한 번에 모아 돌려준다."""
+def dashboard_stats(
+    db: Session = Depends(get_db), scope: Scope = Depends(get_scope)
+) -> DashboardStats:
+    """상단 요약 카드용 숫자들을 한 번에 모아 돌려준다 (열람 범위 안의 회원만)."""
     today = datetime.now(KST).date()
 
     total_users = db.scalar(
-        select(func.count()).select_from(User).where(User.deleted_at.is_(None))
+        select(func.count())
+        .select_from(User)
+        .where(User.deleted_at.is_(None), scope.clause())
     ) or 0
     admin_count = db.scalar(
-        select(func.count()).select_from(User).where(User.is_admin.is_(True))
+        select(func.count())
+        .select_from(User)
+        .where(User.is_admin.is_(True), scope.clause())
     ) or 0
     today_meals = db.scalar(
-        select(func.count()).select_from(Meal).where(Meal.eaten_on == today)
+        select(func.count())
+        .select_from(Meal)
+        .where(Meal.eaten_on == today, scope.clause(Meal.user_id))
     ) or 0
     # 채팅은 timestamp라서 KST '오늘' 00:00~내일 00:00 구간으로 센다.
     today_start = datetime(today.year, today.month, today.day, tzinfo=KST)
@@ -109,18 +121,23 @@ def dashboard_stats(db: Session = Depends(get_db)) -> DashboardStats:
         .where(
             ChatMessage.created_at >= today_start,
             ChatMessage.created_at < today_start + timedelta(days=1),
+            scope.clause(ChatMessage.user_id),
         )
     ) or 0
     total_chat_messages = db.scalar(
-        select(func.count()).select_from(ChatMessage)
+        select(func.count())
+        .select_from(ChatMessage)
+        .where(scope.clause(ChatMessage.user_id))
     ) or 0
     total_points_awarded = db.scalar(
-        select(func.coalesce(func.sum(PointHistory.amount), 0))
+        select(func.coalesce(func.sum(PointHistory.amount), 0)).where(
+            scope.clause(PointHistory.user_id)
+        )
     ) or 0
     unresolved_safety_count = db.scalar(
         select(func.count())
         .select_from(SafetyEvent)
-        .where(SafetyEvent.is_resolved.is_(False))
+        .where(SafetyEvent.is_resolved.is_(False), scope.clause(SafetyEvent.user_id))
     ) or 0
 
     # 건강 데이터 수신 현황. 수면 day 는 '일어난 날'이라 KST 오늘 = 어젯밤 잠.
@@ -129,7 +146,7 @@ def dashboard_stats(db: Session = Depends(get_db)) -> DashboardStats:
     def _distinct_users(model, start: DateType, end: DateType) -> int:
         return db.scalar(
             select(func.count(func.distinct(model.user_id))).where(
-                model.day >= start, model.day <= end
+                model.day >= start, model.day <= end, scope.clause(model.user_id)
             )
         ) or 0
 
@@ -189,9 +206,14 @@ def list_safety_events(
     risk: str | None = Query(default=None, description="risk_level 필터(critical 등)"),
     limit: int = Query(default=200, ge=1, le=500),
     db: Session = Depends(get_db),
+    scope: Scope = Depends(get_scope),
 ) -> list[SafetyEventOut]:
     """위험 신호 목록 — 기본은 미해결, 심각도 높은 순."""
-    stmt = select(SafetyEvent, User).join(User, User.id == SafetyEvent.user_id)
+    stmt = (
+        select(SafetyEvent, User)
+        .join(User, User.id == SafetyEvent.user_id)
+        .where(scope.clause())
+    )
     if status_filter == "open":
         stmt = stmt.where(SafetyEvent.is_resolved.is_(False))
     elif status_filter != "all":
@@ -224,6 +246,7 @@ def update_safety_event(
     event_id: int,
     body: SafetyEventResolveRequest,
     db: Session = Depends(get_db),
+    scope: Scope = Depends(get_scope),
 ) -> SafetyEventOut:
     """위험 신호 처리 상태 변경(unresolved | reviewing | resolved)."""
     if body.status not in ("unresolved", "reviewing", "resolved"):
@@ -231,6 +254,7 @@ def update_safety_event(
     event = db.get(SafetyEvent, event_id)
     if event is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Safety event not found")
+    scope.require(db, event.user_id, "Safety event not found")
     event.status = body.status
     event.is_resolved = body.status == "resolved"
     db.commit()
@@ -241,12 +265,13 @@ def update_safety_event(
 
 # -- 회원 목록 / 검색 -------------------------------------------------------
 
-def _user_search_filters(q: str | None) -> list:
+def _user_search_filters(q: str | None, scope: Scope) -> list:
     """회원 목록 필터 — 탈퇴(익명화)한 회원은 빼고, 검색어(q)는 아이디/닉네임/이메일 부분검색.
 
     탈퇴 회원의 기록은 연구용으로 DB 에 남지만 관리자 회원 목록·CSV 에는 보이지 않는다.
+    열람 범위(scope)도 여기서 건다 — 목록·검색·CSV 가 언제나 같은 범위를 본다.
     """
-    filters = [User.deleted_at.is_(None)]
+    filters = [User.deleted_at.is_(None), scope.clause()]
     if not q:
         return filters
     like = f"%{q.strip()}%"
@@ -330,9 +355,10 @@ def list_users(
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=20, ge=1, le=100),
     db: Session = Depends(get_db),
+    scope: Scope = Depends(get_scope),
 ) -> AdminUserListResponse:
     """회원 목록 — 검색어(q)·정렬(sort/order)·페이지네이션 지원. 기본 최신 가입순."""
-    filters = _user_search_filters(q)
+    filters = _user_search_filters(q, scope)
 
     total = db.scalar(
         select(func.count()).select_from(User).where(*filters)
@@ -379,6 +405,7 @@ def list_users(
         .offset((page - 1) * page_size)
     )
     rows = db.execute(stmt).all()
+    site_codes = _site_codes(db, scope, [row[0].id for row in rows])
 
     items = [
         AdminUserListItem(
@@ -389,6 +416,7 @@ def list_users(
             xp=user.xp,
             cp=user.cp,
             is_admin=user.is_admin,
+            site_code=site_codes.get(user.id),
             meal_count=meal_cnt,
             chat_count=chat_cnt,
             last_platform=user.last_platform,
@@ -420,6 +448,7 @@ def export_users(
     ),
     order: str = Query(default="desc", description="정렬 방향: asc | desc"),
     db: Session = Depends(get_db),
+    scope: Scope = Depends(get_scope),
 ) -> StreamingResponse:
     """현재 검색어(q)·정렬(sort/order)을 그대로 반영한 회원 전체를 CSV로 내려준다.
 
@@ -452,7 +481,7 @@ def export_users(
             (DailySteps.user_id == latest_steps.c.user_id)
             & (DailySteps.day == latest_steps.c.day),
         )
-        .where(*_user_search_filters(q))
+        .where(*_user_search_filters(q, scope))
         .group_by(
             User.id,
             DailySleep.day,
@@ -528,6 +557,21 @@ def export_users(
 
 
 # -- 회원 상세 -------------------------------------------------------------
+# /users/{user_id}… 경로는 site_gate 가 먼저 "이 계정이 그 회원을 봐도 되는가"를 검사한다
+# (기관 계정이 남의 회원을 부르면 여기까지 오지 않고 404).
+
+def _site_codes(db: Session, scope: Scope, user_ids: list[int]) -> dict[int, str]:
+    """회원 id → 기관 코드 (목록의 기관 표시용). 기관 계정에게는 붙이지 않는다."""
+    if scope.kind == "site" or not user_ids:
+        return {}
+    return dict(
+        db.execute(
+            select(UserSite.user_id, UserSite.site_code).where(
+                UserSite.user_id.in_(user_ids)
+            )
+        ).all()
+    )
+
 
 def _get_user_or_404(user_id: int, db: Session) -> User:
     user = db.get(User, user_id)
@@ -537,7 +581,11 @@ def _get_user_or_404(user_id: int, db: Session) -> User:
 
 
 @router.get("/users/{user_id}", response_model=AdminUserDetail)
-def get_user(user_id: int, db: Session = Depends(get_db)) -> AdminUserDetail:
+def get_user(
+    user_id: int,
+    db: Session = Depends(get_db),
+    scope: Scope = Depends(get_scope),
+) -> AdminUserDetail:
     user = _get_user_or_404(user_id, db)
 
     meal_count = db.scalar(
@@ -566,6 +614,7 @@ def get_user(user_id: int, db: Session = Depends(get_db)) -> AdminUserDetail:
         xp=user.xp,
         cp=user.cp,
         is_admin=user.is_admin,
+        site_code=_site_codes(db, scope, [user.id]).get(user.id),
         last_platform=user.last_platform,
         last_active_at=user.last_active_at,
         created_at=user.created_at,
@@ -896,6 +945,7 @@ SLEEP_ODD_LONG_MIN = 720  # 12시간 초과 — 깨어 있던 시간이 잠으�
 def health_overview(
     days: int = Query(default=14, ge=1, le=90),
     db: Session = Depends(get_db),
+    scope: Scope = Depends(get_scope),
 ) -> AdminHealthOverview:
     """건강 데이터(걸음·수면)가 잘 들어오는지 — 날짜별·출처별 집계 + 회원별 마지막 수신.
 
@@ -912,7 +962,7 @@ def health_overview(
             cols.append(func.sum(case((odd_expr, 1), else_=0)))
         rows = db.execute(
             select(*cols)
-            .where(model.day >= start, model.day <= today)
+            .where(model.day >= start, model.day <= today, scope.clause(model.user_id))
             .group_by(model.day, model.source)
         ).all()
         out: dict = {}
@@ -942,6 +992,7 @@ def health_overview(
             DailySleep.day >= start,
             DailySleep.day <= today,
             DailySleep.sleep_efficiency.is_not(None),
+            scope.clause(DailySleep.user_id),
         )
     ).scalars():
         detail_by_day.setdefault(r.day, []).append(r)
@@ -950,7 +1001,9 @@ def health_overview(
     watch_by_day: dict = {}
     for r in db.execute(
         select(SleepReferenceSession).where(
-            SleepReferenceSession.day >= start, SleepReferenceSession.day <= today
+            SleepReferenceSession.day >= start,
+            SleepReferenceSession.day <= today,
+            scope.clause(SleepReferenceSession.user_id),
         )
     ).scalars():
         totals = _reference_totals(r)
@@ -961,7 +1014,11 @@ def health_overview(
     # 건강 앱 걸음수(참고 기록) — (날짜, 회원)마다 출처가 여럿이면 큰 값 하나
     watch_steps_by_day: dict = {}
     for r in db.execute(
-        select(StepReferenceDay).where(StepReferenceDay.day >= start, StepReferenceDay.day <= today)
+        select(StepReferenceDay).where(
+            StepReferenceDay.day >= start,
+            StepReferenceDay.day <= today,
+            scope.clause(StepReferenceDay.user_id),
+        )
     ).scalars():
         best = watch_steps_by_day.setdefault(r.day, {}).get(r.user_id)
         if best is None or r.steps > best.steps:
@@ -998,6 +1055,7 @@ def health_overview(
     def _per_user(model):
         last = (
             select(model.user_id.label("uid"), func.max(model.day).label("last_day"))
+            .where(scope.clause(model.user_id))
             .group_by(model.user_id)
             .subquery()
         )
@@ -1012,13 +1070,19 @@ def health_overview(
         week = dict(
             db.execute(
                 select(model.user_id, func.count())
-                .where(model.day >= week_start, model.day <= today)
+                .where(
+                    model.day >= week_start,
+                    model.day <= today,
+                    scope.clause(model.user_id),
+                )
                 .group_by(model.user_id)
             ).all()
         )
         synced = dict(
             db.execute(
-                select(model.user_id, func.max(model.updated_at)).group_by(model.user_id)
+                select(model.user_id, func.max(model.updated_at))
+                .where(scope.clause(model.user_id))
+                .group_by(model.user_id)
             ).all()
         )
         return latest, week, synced
@@ -1203,6 +1267,7 @@ def _claim_to_item(claim: RewardClaim, user: User) -> AdminRewardClaimItem:
 def list_reward_claims(
     status_filter: RewardClaimStatus | None = Query(default=None, alias="status"),
     db: Session = Depends(get_db),
+    scope: Scope = Depends(get_scope),
 ) -> AdminRewardClaimListResponse:
     """현금 보상 신청 목록 — 오래된 신청 순(먼저 신청한 사람 먼저 지급).
 
@@ -1212,6 +1277,7 @@ def list_reward_claims(
     stmt = (
         select(RewardClaim, User)
         .join(User, RewardClaim.user_id == User.id)
+        .where(scope.clause())
         .order_by(RewardClaim.requested_at.asc())
     )
     if status_filter is not None:
@@ -1223,6 +1289,7 @@ def list_reward_claims(
     counts = {s.value: 0 for s in RewardClaimStatus}
     count_rows = db.execute(
         select(RewardClaim.status, func.count())
+        .where(scope.clause(RewardClaim.user_id))
         .group_by(RewardClaim.status)
     ).all()
     for st, n in count_rows:
@@ -1241,6 +1308,7 @@ def update_reward_claim(
     body: AdminRewardClaimUpdateRequest,
     db: Session = Depends(get_db),
     admin: User = Depends(get_current_admin),
+    scope: Scope = Depends(get_scope),
 ) -> AdminRewardClaimItem:
     """신청을 지급완료(paid) 또는 반려(rejected)로 처리한다.
 
@@ -1255,6 +1323,7 @@ def update_reward_claim(
     claim = db.get(RewardClaim, claim_id)
     if claim is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "claim_not_found")
+    scope.require(db, claim.user_id, "claim_not_found")
 
     claim.status = body.status
     if body.admin_note is not None:
@@ -1293,9 +1362,14 @@ def list_inquiries(
     ),
     limit: int = Query(default=200, ge=1, le=500),
     db: Session = Depends(get_db),
+    scope: Scope = Depends(get_scope),
 ) -> list[InquiryOut]:
     """문의 목록 — 기본은 미처리, 최신순."""
-    stmt = select(Inquiry, User).join(User, User.id == Inquiry.user_id)
+    stmt = (
+        select(Inquiry, User)
+        .join(User, User.id == Inquiry.user_id)
+        .where(scope.clause())
+    )
     if status_filter == "open":
         stmt = stmt.where(Inquiry.is_resolved.is_(False))
     elif status_filter == "resolved":
@@ -1309,11 +1383,13 @@ def update_inquiry(
     inquiry_id: int,
     body: InquiryResolveRequest,
     db: Session = Depends(get_db),
+    scope: Scope = Depends(get_scope),
 ) -> InquiryOut:
     """문의 처리 상태 변경(처리완료 / 미처리)."""
     inq = db.get(Inquiry, inquiry_id)
     if inq is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Inquiry not found")
+    scope.require(db, inq.user_id, "Inquiry not found")
     inq.is_resolved = body.is_resolved
     db.commit()
     db.refresh(inq)
@@ -1347,6 +1423,7 @@ def _invite_out(invite: InviteCode, now: datetime) -> AdminInviteCodeItem:
         is_active=invite.is_active,
         created_at=invite.created_at,
         usable=invite.unusable_reason(now) is None,
+        site_code=invite.site_code,
     )
 
 
@@ -1391,11 +1468,27 @@ def create_invite_code(
     if exists:
         raise HTTPException(status.HTTP_409_CONFLICT, "이미 있는 코드입니다.")
 
+    # 기관 코드를 붙이면 이 초대코드로 가입한 회원이 그 기관 소속이 된다.
+    # 누가 어느 기관에 들어가는지를 정하는 일이라 슈퍼만 할 수 있다.
+    site_code = None
+    if body.site_code:
+        if kind(admin) != "super":
+            raise HTTPException(
+                status.HTTP_403_FORBIDDEN, "기관 초대코드는 슈퍼 계정만 만들 수 있어요."
+            )
+        try:
+            site_code = normalize_site_code(body.site_code)
+        except ValueError as e:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, str(e)) from None
+        if db.get(Site, site_code) is None:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, "없는 기관이에요.")
+
     invite = InviteCode(
         code=code,
         label=body.label,
         max_uses=body.max_uses,
         expires_at=body.expires_at,
+        site_code=site_code,
         created_by_user_id=admin.id,
     )
     db.add(invite)

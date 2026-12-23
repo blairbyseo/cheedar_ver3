@@ -18,6 +18,7 @@ from app.models.step_reference import StepReferenceDay
 from app.models.daily_steps import DailySteps
 from app.models.meal import Meal, MealType
 from app.models.points import PointHistory
+from app.models.site import UserSite
 from app.models.user import User
 
 
@@ -29,7 +30,7 @@ def ctx(monkeypatch):
     Base.metadata.create_all(
         engine,
         tables=[
-            User.__table__,
+            User.__table__, UserSite.__table__,
             Meal.__table__,
             DailySteps.__table__,
             DailySleep.__table__,

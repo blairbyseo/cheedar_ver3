@@ -5,6 +5,7 @@ import { useNavigate, useParams } from "react-router-dom";
 import { api } from "../api/api";
 import { useAuth } from "../auth/AuthContext";
 import PlatformBadge from "../components/PlatformBadge";
+import SiteChip from "../sites/SiteChip";
 import { categoryLabel, riskMeta, STATUS_LABELS } from "../safety";
 
 const MEAL_LABELS = {
@@ -78,7 +79,7 @@ export default function UserDetail() {
   const [tab, setTab] = useState("meals");
   const [error, setError] = useState("");
   const [withdrawing, setWithdrawing] = useState(false);
-  const { admin } = useAuth();
+  const { admin, scope } = useAuth();
 
   const load = () => api.user(userId).then(setUser).catch((e) => setError(e.message));
   useEffect(() => {
@@ -114,7 +115,8 @@ export default function UserDetail() {
         <button className="back-btn" onClick={() => navigate(-1)}>
           <ArrowLeft size={16} /> 회원 목록
         </button>
-        {user && !user.deleted_at && !isSelf && (
+        {/* 회원 탈퇴는 되돌릴 수 없어 운영팀·슈퍼만 한다 (기관 계정은 서버가 403) */}
+        {user && !user.deleted_at && !isSelf && scope?.kind !== "site" && (
           <button className="btn-danger-ghost" onClick={withdraw} disabled={withdrawing}>
             <UserX size={15} /> 회원 탈퇴
           </button>
@@ -137,6 +139,7 @@ export default function UserDetail() {
               <h1>
                 {user.user_id}
                 {user.is_admin && <span className="badge-admin">관리자</span>}
+                <SiteChip code={user.site_code} />
                 {user.deleted_at && <span className="badge-withdrawn">탈퇴</span>}
               </h1>
               <p className="detail-meta">

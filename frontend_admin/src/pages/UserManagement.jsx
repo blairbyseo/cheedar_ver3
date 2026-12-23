@@ -4,6 +4,7 @@ import { useNavigate } from "react-router-dom";
 
 import { api } from "../api/api";
 import PlatformBadge from "../components/PlatformBadge";
+import SiteChip from "../sites/SiteChip";
 
 const PAGE_SIZE = 20;
 
@@ -444,6 +445,7 @@ export default function UserManagement() {
                       <ShieldCheck size={12} /> 관리자
                     </span>
                   )}
+                  <SiteChip code={u.site_code} />
                 </td>
                 <td className="cell-nowrap">{u.nickname || "—"}</td>
                 <td>{u.email || "—"}</td>

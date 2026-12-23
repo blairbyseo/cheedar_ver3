@@ -15,6 +15,7 @@ from app.models.daily_steps import DailySteps
 from app.models.sleep_reference import SleepReferenceSession
 from app.models.sleep_empty_night import SleepEmptyNight
 from app.models.step_reference import StepReferenceDay
+from app.models.site import UserSite
 from app.models.user import User
 
 TODAY = date(2026, 12, 6)
@@ -34,7 +35,7 @@ def db_session():
     Base.metadata.create_all(
         engine,
         tables=[
-            User.__table__,
+            User.__table__, UserSite.__table__,
             DailySteps.__table__,
             DailySleep.__table__,
             SleepReferenceSession.__table__,

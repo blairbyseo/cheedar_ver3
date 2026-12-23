@@ -13,6 +13,7 @@ from app.models.reward import KIND_FINAL_LEVEL, RewardClaim, RewardClaimStatus
 from app.models.sleep_empty_night import SleepEmptyNight
 from app.models.sleep_reference import SleepReferenceSession
 from app.models.step_reference import StepReferenceDay
+from app.models.site import Site, UserSite
 from app.models.safety import RiskLevel, SafetyEvent
 from app.models.telemetry import PageTimeLog, UserFlowLog
 from app.models.survey import (
@@ -47,6 +48,8 @@ __all__ = [
     "Inquiry",
     "InviteCode",
     "normalize_code",
+    "Site",
+    "UserSite",
     "SafetyEvent",
     "RiskLevel",
     "PageTimeLog",

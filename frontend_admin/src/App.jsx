@@ -2,6 +2,9 @@ import { Navigate, Route, Routes } from "react-router-dom";
 
 import { useAuth } from "./auth/AuthContext";
 import Sidebar from "./components/Sidebar";
+import IncludeSitesBar from "./sites/IncludeSitesBar";
+import { useIncludeSites } from "./sites/includeSites";
+import SiteAdmin from "./pages/SiteAdmin";
 import Dashboard from "./pages/Dashboard";
 import HealthMonitor from "./pages/HealthMonitor";
 import Inquiries from "./pages/Inquiries";
@@ -13,21 +16,30 @@ import UserDetail from "./pages/UserDetail";
 import UserManagement from "./pages/UserManagement";
 
 // 로그인(관리자)된 경우에만 사이드바 + 본문 레이아웃을 보여준다.
-function AdminLayout({ children }) {
+// includeBar: 목록·통계 화면 위에 "○○ 포함" 체크박스를 둔다. 선택이 바뀌면 key 가 바뀌어
+// 화면이 처음부터 다시 불러온다 — 모든 목록이 같은 범위를 보게 하는 가장 단순한 방법.
+function AdminLayout({ children, includeBar }) {
+  const included = useIncludeSites();
   return (
     <div className="admin-shell">
       <Sidebar />
-      <main className="admin-main">{children}</main>
+      <main className="admin-main">
+        {includeBar && <IncludeSitesBar />}
+        <div key={includeBar ? included : "fixed"}>{children}</div>
+      </main>
     </div>
   );
 }
 
 // 관리자가 아니면 로그인 페이지로 보낸다.
-function RequireAdmin({ children }) {
-  const { admin, loading } = useAuth();
+// only: 이 화면을 볼 수 있는 계정 종류. 아니면 대시보드로 돌려보낸다
+// (화면 편의일 뿐 — 실제 차단은 서버가 한다).
+function RequireAdmin({ children, only, includeBar = false }) {
+  const { admin, scope, loading } = useAuth();
   if (loading) return <div className="page-loading">불러오는 중…</div>;
   if (!admin) return <Navigate to="/login" replace />;
-  return <AdminLayout>{children}</AdminLayout>;
+  if (only && !only.includes(scope?.kind)) return <Navigate to="/" replace />;
+  return <AdminLayout includeBar={includeBar}>{children}</AdminLayout>;
 }
 
 export default function App() {
@@ -37,7 +49,7 @@ export default function App() {
       <Route
         path="/"
         element={
-          <RequireAdmin>
+          <RequireAdmin includeBar>
             <Dashboard />
           </RequireAdmin>
         }
@@ -45,7 +57,7 @@ export default function App() {
       <Route
         path="/users"
         element={
-          <RequireAdmin>
+          <RequireAdmin includeBar>
             <UserManagement />
           </RequireAdmin>
         }
@@ -53,7 +65,7 @@ export default function App() {
       <Route
         path="/health"
         element={
-          <RequireAdmin>
+          <RequireAdmin includeBar>
             <HealthMonitor />
           </RequireAdmin>
         }
@@ -61,7 +73,7 @@ export default function App() {
       <Route
         path="/safety"
         element={
-          <RequireAdmin>
+          <RequireAdmin includeBar>
             <SafetyEvents />
           </RequireAdmin>
         }
@@ -69,7 +81,7 @@ export default function App() {
       <Route
         path="/rewards"
         element={
-          <RequireAdmin>
+          <RequireAdmin includeBar>
             <RewardClaims />
           </RequireAdmin>
         }
@@ -77,7 +89,7 @@ export default function App() {
       <Route
         path="/inquiries"
         element={
-          <RequireAdmin>
+          <RequireAdmin includeBar>
             <Inquiries />
           </RequireAdmin>
         }
@@ -93,8 +105,16 @@ export default function App() {
       <Route
         path="/invite-codes"
         element={
-          <RequireAdmin>
+          <RequireAdmin only={["staff", "super"]}>
             <InviteCodes />
+          </RequireAdmin>
+        }
+      />
+      <Route
+        path="/sites"
+        element={
+          <RequireAdmin only={["super"]}>
+            <SiteAdmin />
           </RequireAdmin>
         }
       />
