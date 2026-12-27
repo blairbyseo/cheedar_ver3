@@ -8,6 +8,7 @@
    확인한 뒤에만 저장한다(photo_for_save).
 4. 식단이 지워지거나 사진이 바뀌면 파일도 지운다. 지울 목록을 식단 변경과 같은
    트랜잭션에 적어 두므로(queue_photo_deletion) 파일 삭제가 실패해도 다시 시도할 수 있다.
+   settings.meal_photo_delete_files 가 꺼져 있으면(기본) 적어 두기만 하고 파일은 남긴다.
 """
 
 import logging
@@ -222,7 +223,10 @@ def _photo_in_use(db: Session, ref: PhotoRef) -> bool:
 def _try_deletion(db: Session, row: MealPhotoDeletion) -> bool:
     ref = parse_photo_url(row.image_path)
     # 다른 식단이 같은 파일을 쓰면 지우지 않는다. 그 식단이 지워질 때 다시 적힌다.
-    done = _photo_in_use(db, ref) or delete_meal_image(row.image_path)
+    in_use = _photo_in_use(db, ref)
+    if not in_use and not settings.meal_photo_delete_files:
+        return False  # 적어 둔 채로 남긴다
+    done = in_use or delete_meal_image(row.image_path)
     if done:
         db.execute(delete(MealPhotoDeletion).where(MealPhotoDeletion.id == row.id))
     else:
@@ -233,7 +237,12 @@ def _try_deletion(db: Session, row: MealPhotoDeletion) -> bool:
 
 
 def retry_pending(db: Session, limit: int, min_age: timedelta = timedelta(0)) -> tuple[int, int]:
-    """남은 삭제를 오래된 것부터 다시 시도한다. (끝난 수, 실패한 수)"""
+    """남은 삭제를 오래된 것부터 다시 시도한다. (끝난 수, 실패한 수)
+
+    파일 삭제가 꺼져 있으면 아무것도 하지 않는다.
+    """
+    if not settings.meal_photo_delete_files:
+        return 0, 0
     before = datetime.now(timezone.utc) - min_age
     rows = db.scalars(
         select(MealPhotoDeletion)

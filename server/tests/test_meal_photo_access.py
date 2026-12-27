@@ -101,6 +101,12 @@ class World:
 
 
 @pytest.fixture
+def deleting(monkeypatch):
+    """파일 삭제를 켠 상태(기본은 끔)."""
+    monkeypatch.setattr(uploads.settings, "meal_photo_delete_files", True)
+
+
+@pytest.fixture
 def w(monkeypatch, tmp_path):
     s3 = FakeS3()
 
@@ -275,7 +281,7 @@ def test_unknown_addresses_are_rejected(w, url):
     BASE + "meals/old1.jpg?X-Amz-Expires=60&X-Amz-Signature=abc",
     "/uploads/meals/old1.jpg", "uploads/meals/old1.jpg",
 ])
-def test_old_address_forms(w, old):
+def test_old_address_forms(w, deleting, old):
     """이미 저장된 모양이 달라도 보이고, 고칠 수 있고, 지우면 파일도 지워진다."""
     w.s3.objects[(BUCKET, "meals/old1.jpg")] = (_jpeg(), "image/jpeg")
     meal_id = w.add_meal(old)
@@ -339,7 +345,7 @@ def test_ownership_survives_analysis_log_failure(w, monkeypatch):
 # -- 언제 지우나 -------------------------------------------------------------
 
 
-def test_delete_meal_deletes_file_and_server_copy(w):
+def test_delete_meal_deletes_file_and_server_copy(w, deleting):
     link = w.upload()
     meal = w.save(link).json()
     copy = w.upload_dir / meal_photos.parse_photo_url(link).key
@@ -356,7 +362,7 @@ def test_others_cannot_delete(w):
 
 
 @pytest.mark.parametrize("remove", [False, True])
-def test_changing_or_removing_photo_deletes_old_file(w, remove):
+def test_changing_or_removing_photo_deletes_old_file(w, deleting, remove):
     old, new = w.upload(), w.upload()
     meal = w.save(old).json()
     r = w.call("me", "PATCH", f"/api/meals/{meal['id']}", json={"image_path": None if remove else new})
@@ -371,7 +377,7 @@ def test_edit_without_photo_field_keeps_file(w):
     assert w.has_file(link)
 
 
-def test_file_shared_by_two_meals_is_deleted_with_the_last_one(w):
+def test_file_shared_by_two_meals_is_deleted_with_the_last_one(w, deleting):
     link = w.upload()
     a = w.save(link).json()["id"]
     b = w.add_meal(f"https://s3.amazonaws.com/{BUCKET}/" + meal_photos.parse_photo_url(link).key)  # 모양이 달라도
@@ -381,7 +387,7 @@ def test_file_shared_by_two_meals_is_deleted_with_the_last_one(w):
     assert not w.has_file(link)
 
 
-def test_failed_file_delete_keeps_meal_deleted_and_is_retried(w):
+def test_failed_file_delete_keeps_meal_deleted_and_is_retried(w, deleting):
     first, second = w.upload(), w.upload()
     a, b = w.save(first).json()["id"], w.save(second).json()["id"]
     w.s3.fail_deletes = True
@@ -398,7 +404,7 @@ def test_failed_file_delete_keeps_meal_deleted_and_is_retried(w):
     assert not w.has_file(first) and w.pending() == 0
 
 
-def test_old_failures_are_retried_on_next_delete(w):
+def test_old_failures_are_retried_on_next_delete(w, deleting):
     first, second = w.upload(), w.upload()
     a, b = w.save(first).json()["id"], w.save(second).json()["id"]
     w.s3.fail_deletes = True
@@ -413,7 +419,7 @@ def test_old_failures_are_retried_on_next_delete(w):
     assert not w.has_file(first) and w.pending() == 0
 
 
-def test_unexpected_error_while_deleting_does_not_break_the_response(w, monkeypatch):
+def test_unexpected_error_while_deleting_does_not_break_the_response(w, deleting, monkeypatch):
     meal = w.save(w.upload()).json()
 
     def boom(*a, **k):
@@ -424,16 +430,74 @@ def test_unexpected_error_while_deleting_does_not_break_the_response(w, monkeypa
     assert w.pending() == 1
 
 
-def test_withdrawal_queues_photos_it_could_not_delete(w):
+def test_withdrawal_queues_photos_it_could_not_delete(w, monkeypatch):
     link = w.upload()
     w.save(link)
     w.s3.fail_deletes = True
     assert w.call("ops", "POST", f"/api/admin/users/{w.ids['me']}/withdraw").status_code == 204
     assert w.has_file(link) and w.pending() == 1
     w.s3.fail_deletes = False
+    monkeypatch.setattr(uploads.settings, "meal_photo_delete_files", True)
     with w.Session() as s:
         assert meal_photos.retry_pending(s, limit=10) == (1, 0)
     assert not w.has_file(link)
+
+
+# -- 파일 삭제를 끈 상태(기본) ------------------------------------------------
+
+
+def test_deleting_is_off_by_default():
+    from app.core.config import Settings
+
+    assert Settings.model_fields["meal_photo_delete_files"].default is False
+
+
+def test_off_keeps_files_and_only_records_them(w, monkeypatch):
+    monkeypatch.setattr(
+        meal_photos, "delete_meal_image", lambda p: pytest.fail("파일을 지우려 했다")
+    )
+    a, b, c = w.upload(), w.upload(), w.upload()
+    first, second = w.save(a).json()["id"], w.save(b).json()["id"]
+    assert w.call("me", "DELETE", f"/api/meals/{first}").status_code == 204
+    assert w.call("me", "PATCH", f"/api/meals/{second}", json={"image_path": c}).status_code == 200
+    with w.Session() as s:  # 오래된 기록이 있어도 다음 삭제·재시도 명령이 지우지 않는다
+        for row in s.scalars(select(MealPhotoDeletion)):
+            row.created_at -= timedelta(days=1)
+        s.commit()
+        assert meal_photos.retry_pending(s, limit=10) == (0, 0)
+    assert w.call("me", "DELETE", f"/api/meals/{second}").status_code == 204
+    assert w.pending() == 3
+    for url in (a, b, c):
+        assert w.has_file(url) and (w.upload_dir / meal_photos.parse_photo_url(url).key).is_file()
+    with w.Session() as s:
+        assert "X-Amz" not in "".join(s.scalars(select(MealPhotoDeletion.image_path)))
+
+
+def test_recorded_files_are_deleted_after_turning_on(w, monkeypatch):
+    link = w.upload()
+    meal = w.save(link).json()["id"]
+    w.call("me", "DELETE", f"/api/meals/{meal}")
+    assert w.has_file(link) and w.pending() == 1
+    monkeypatch.setattr(uploads.settings, "meal_photo_delete_files", True)
+    with w.Session() as s:
+        assert meal_photos.retry_pending(s, limit=10) == (1, 0)
+    assert not w.has_file(link) and w.pending() == 0
+
+
+def test_off_does_not_record_file_still_used_by_another_meal(w):
+    link = w.upload()
+    a, b = w.save(link).json()["id"], w.save(link).json()["id"]
+    w.call("me", "DELETE", f"/api/meals/{a}")
+    assert w.pending() == 0
+    w.call("me", "DELETE", f"/api/meals/{b}")
+    assert w.has_file(link) and w.pending() == 1
+
+
+def test_withdrawal_still_deletes_photos_when_off(w):
+    link = w.upload()
+    w.save(link)
+    assert w.call("ops", "POST", f"/api/admin/users/{w.ids['me']}/withdraw").status_code == 204
+    assert not w.has_file(link) and w.pending() == 0
 
 
 # -- 프로필 사진 · 저장소 ----------------------------------------------------

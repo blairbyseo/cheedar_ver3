@@ -87,6 +87,11 @@ class Settings(BaseSettings):
     # 받은 주소에 남은 시간은 (ttl - reuse) ~ ttl 이다. 기본 60~90분.
     meal_photo_url_ttl_seconds: int = Field(default=5400, ge=60, le=43200)
     meal_photo_url_reuse_seconds: int = Field(default=1800, ge=1)
+    # 식단을 지우거나 사진을 바꿀 때 사진 파일(S3 + 서버 사본)도 지울지. 끄면 파일은 그대로 두고
+    # meal_photo_deletions 에 적기만 한다(재시도 명령도 지우지 않는다). 켜면 쌓인 것부터 지워진다.
+    # 2026-12-28 기본 끔: 지운 식단의 사진을 연구용으로 남겨야 하는지 교수님 확인 전.
+    # 회원 탈퇴 때의 사진 삭제는 이 설정과 상관없이 항상 한다.
+    meal_photo_delete_files: bool = False
     # 옛 체다 서버에서 옮겨 온 식단 사진이 든 버킷(쉼표 구분). 여기 적은 버킷의 사진도 서명해서 준다.
     # 서버 계정에 그 버킷의 s3:GetObject 권한을 준 뒤에만 적는다 — 없으면 사진이 안 열린다.
     # 이 버킷의 파일은 지우지 않는다.
