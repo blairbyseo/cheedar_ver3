@@ -1,8 +1,10 @@
 """회원 탈퇴(익명화) — 본인 탈퇴(/api/auth/me/withdraw)와 관리자 탈퇴가 같은 규칙을 쓴다."""
 
+import logging
 from datetime import datetime, timezone
 
 from sqlalchemy import delete, select, update
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.models.daily_sleep import DailySleep
@@ -13,7 +15,10 @@ from app.models.sleep_reference import SleepReferenceSession
 from app.models.step_reference import StepReferenceDay
 from app.models.user import User
 from app.services import apple as apple_service
-from app.services.uploads import delete_meal_image, delete_profile_image
+from app.services.meal_photos import delete_meal_image, queue_photo_deletion
+from app.services.uploads import delete_profile_image
+
+logger = logging.getLogger(__name__)
 
 
 def anonymize_user(db: Session, user: User) -> None:
@@ -71,5 +76,12 @@ def anonymize_user(db: Session, user: User) -> None:
     # 3) 실제 파일 삭제·Apple 토큰 폐기 (best-effort — 실패해도 탈퇴는 이미 확정)
     apple_service.revoke_token(apple_refresh_token)
     delete_profile_image(old_profile_image)
-    for image_url in meal_images:
-        delete_meal_image(image_url)
+    failed = [url for url in meal_images if delete_meal_image(url) is False]
+    # 못 지운 사진은 적어 두고 나중에 다시 시도한다(scripts/retry_photo_deletions).
+    try:
+        for url in failed:
+            queue_photo_deletion(db, url)
+        db.commit()
+    except SQLAlchemyError:
+        db.rollback()
+        logger.exception("could not queue %d photo deletions", len(failed))

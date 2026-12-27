@@ -1,5 +1,5 @@
 import { AlertTriangle, ArrowLeft, Download, UserX } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 
 import { api } from "../api/api";
@@ -226,6 +226,15 @@ function MealsTab({ userId }) {
     api.userMeals(userId).then(setMeals).catch((e) => setError(e.message));
   }, [userId]);
 
+  // 사진 주소는 1시간쯤 뒤 만료된다. 화면을 오래 켜 둬서 사진이 안 뜨면 새 주소를 받아온다.
+  // (다른 이유로 계속 실패할 때 요청이 되풀이되지 않게 1분에 한 번만)
+  const photoRefreshedAt = useRef(0);
+  const refreshPhotos = () => {
+    if (Date.now() - photoRefreshedAt.current < 60_000) return;
+    photoRefreshedAt.current = Date.now();
+    api.userMeals(userId).then(setMeals).catch(() => {});
+  };
+
   if (error) return <p className="error-banner">{error}</p>;
   if (!meals) return <p className="muted">불러오는 중…</p>;
   if (meals.length === 0) return <p className="muted">기록된 식단이 없어요.</p>;
@@ -236,7 +245,7 @@ function MealsTab({ userId }) {
         <div className="meal-card" key={m.id}>
           {m.image_path && (
             <div className="meal-thumb-col">
-              <img className="meal-thumb" src={m.image_path} alt="" />
+              <img className="meal-thumb" src={m.image_path} alt="" onError={refreshPhotos} />
               {m.taken_at && (
                 <span className="meal-taken-at">{formatTakenAt(m.taken_at, m.eaten_on)}</span>
               )}

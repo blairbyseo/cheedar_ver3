@@ -6,6 +6,7 @@ import pytest
 from fastapi import HTTPException
 from PIL import Image
 
+from app.models.meal_analysis_log import MealAnalysisLog
 from app.services.record_dates import KST, clean_taken_at
 from app.services.uploads import strip_image_metadata
 
@@ -153,6 +154,13 @@ def api(monkeypatch):
             app.dependency_overrides.clear()
 
 
+def app_session():
+    from app.core.database import get_db
+    from app.main import app
+
+    return app.dependency_overrides[get_db]()
+
+
 def _today_stamp(hour=12, minute=40):
     now = datetime.now(KST)
     return now.replace(hour=hour, minute=minute, second=10, microsecond=0, tzinfo=None)
@@ -161,9 +169,13 @@ def _today_stamp(hour=12, minute=40):
 def test_taken_at_saved_and_returned_to_user_and_admin(api):
     client, user = api
     stamp = _today_stamp().isoformat()
+    photo = "https://cheddar-0519.s3.ap-northeast-2.amazonaws.com/meals/a.jpg"
+    session = app_session()
+    session.add(MealAnalysisLog(user_id=user.id, image_path=photo, ai_ms=1, total_ms=1))
+    session.commit()
     res = client.post(
         "/api/meals",
-        json={"meal_type": "lunch", "menu": "제육볶음", "image_path": "https://x/meals/a.jpg", "taken_at": stamp},
+        json={"meal_type": "lunch", "menu": "제육볶음", "image_path": photo, "taken_at": stamp},
     )
     assert res.status_code == 201, res.text
     assert res.json()["taken_at"] == stamp
@@ -311,7 +323,10 @@ def analyze_api(api, monkeypatch, tmp_path):
         def put_object(self, **kwargs):
             return {}
 
-    monkeypatch.setattr(uploads, "_s3_client", lambda: _FakeS3())
+    real_client = uploads._s3_client
+    monkeypatch.setattr(
+        uploads, "_s3_client", lambda config=None: real_client(config) if config else _FakeS3()
+    )
     monkeypatch.setattr(uploads.settings, "upload_dir", str(tmp_path))
     monkeypatch.setattr(
         meals_router,
@@ -345,7 +360,9 @@ def test_not_own_gallery_photo_is_analyzed_and_recorded(analyze_api):
     log = _last_log(analyze_api)
     assert (log.photo_source, log.photo_check) == ("gallery", "no-camera-info")
     assert (log.photo_has_capture_time, log.photo_has_camera_maker) == (False, False)
-    assert log.image_path == res.json()["image_path"]
+    # 기록에는 원래 주소, 앱에는 같은 파일의 서명된 주소
+    assert "?" not in log.image_path
+    assert res.json()["image_path"].startswith(log.image_path + "?X-Amz-")
 
 
 def test_own_photo_and_old_app_without_source_recorded(analyze_api):

@@ -35,9 +35,11 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-upload_path = Path(settings.upload_dir)
-upload_path.mkdir(parents=True, exist_ok=True)
-app.mount("/uploads", StaticFiles(directory=str(upload_path)), name="uploads")
+# 프로필 사진만 연다. uploads/meals 에는 AI 분석용 식단 사진 사본이 있어서
+# /uploads 전체를 열면 S3 버킷을 비공개로 바꿔도 로그인 없이 받을 수 있다.
+profile_path = Path(settings.upload_dir) / "profiles"
+profile_path.mkdir(parents=True, exist_ok=True)
+app.mount("/uploads/profiles", StaticFiles(directory=str(profile_path)), name="profiles")
 
 app.include_router(auth_router.router)
 app.include_router(meals_router.router)

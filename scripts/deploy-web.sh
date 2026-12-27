@@ -25,7 +25,7 @@
 set -euo pipefail
 
 # ── 배포 대상 ────────────────────────────────────────────────────────────
-BUCKET="cheddar-frontend"          # 실서비스 버킷 (cheddar-0519 는 쓰지 않는 구버킷)
+BUCKET="cheddar-frontend"          # 실서비스 버킷 (cheddar-0519 는 식단 사진 저장소 — 웹을 올리거나 지우지 말 것)
 DISTRIBUTION_ID="E1IEVWG4XAD4IZ"
 DOMAIN="https://cheddar-care.com"
 export AWS_PROFILE="${AWS_PROFILE:-cheddar}"   # 기본 자격증명은 다른 프로젝트용이라 프로파일 지정 필수

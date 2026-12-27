@@ -17,7 +17,7 @@ React 프론트(`../src`)와 같이 동작하는 식단/포인트 관리 API.
 ```
 server/
 ├── app/
-│   ├── main.py              FastAPI 앱 + CORS + /uploads 정적 서빙
+│   ├── main.py              FastAPI 앱 + CORS + /uploads/profiles 정적 서빙
 │   ├── core/
 │   │   ├── config.py        환경변수 (pydantic-settings)
 │   │   ├── database.py      SQLAlchemy 엔진/세션
@@ -31,7 +31,8 @@ server/
 │   └── services/
 │       ├── kakao.py         Kakao token 교환 + 프로필 조회
 │       ├── openai_client.py OpenAI vision 호출 (mock fallback)
-│       └── uploads.py       이미지 디스크 저장
+│       └── uploads.py       사진 저장(식단=비공개 S3, 프로필=디스크)
+│       └── meal_photos.py   식단 사진 주소 서명·소유 확인·파일 삭제
 ├── alembic/                 DB 마이그레이션
 ├── uploads/                 업로드된 이미지 (gitignore)
 ├── docker-compose.yml       로컬 Postgres

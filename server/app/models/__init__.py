@@ -7,6 +7,7 @@ from app.models.inquiry import Inquiry
 from app.models.invite_code import InviteCode, normalize_code
 from app.models.meal import Meal, MealType
 from app.models.meal_analysis_log import MealAnalysisLog
+from app.models.meal_photo_deletion import MealPhotoDeletion
 from app.models.motivation import MotivationCheck
 from app.models.points import PointHistory
 from app.models.reward import KIND_FINAL_LEVEL, RewardClaim, RewardClaimStatus
@@ -37,6 +38,7 @@ __all__ = [
     "Meal",
     "MealType",
     "MealAnalysisLog",
+    "MealPhotoDeletion",
     "ChatMessage",
     "ChatRole",
     "EmotionLog",

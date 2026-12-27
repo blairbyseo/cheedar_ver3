@@ -32,6 +32,11 @@ from app.services.openai_client import (
     analyze_single_item,
     apply_delta_to_items,
 )
+from app.services.meal_photos import (
+    photo_for_save,
+    queue_photo_deletion,
+    run_photo_deletion,
+)
 from app.services.points import award_points_for_meal
 from app.services.record_dates import clean_taken_at, kst_today, resolve_record_date
 from app.services.uploads import save_meal_image
@@ -88,13 +93,23 @@ def _sanitize_items(raw_items: object) -> list[MealItem]:
 
 
 def _log_analysis(db: Session, **fields) -> None:
-    """분석 소요 시간을 남긴다. 기록이 실패해도 분석 결과는 그대로 돌려준다."""
-    try:
-        db.add(MealAnalysisLog(**fields))
-        db.commit()
-    except Exception:
-        db.rollback()
-        logger.exception("meal analysis log failed")
+    """분석 소요 시간을 남긴다. 기록이 실패해도 분석 결과는 그대로 돌려준다.
+
+    사진이 있으면 이 기록이 '누가 올린 사진인지'의 근거다(meal_photos.photo_for_save).
+    그래서 실패하면 꼭 필요한 값만으로 한 번 더 남긴다.
+    """
+    needed = ("user_id", "image_path", "ai_ms", "total_ms")
+    attempts = [fields]
+    if fields.get("image_path"):
+        attempts.append({k: fields[k] for k in needed})
+    for values in attempts:
+        try:
+            db.add(MealAnalysisLog(**values))
+            db.commit()
+            return
+        except Exception:
+            db.rollback()
+            logger.exception("meal analysis log failed")
 
 
 @router.post("/analyze", response_model=AIAnalysisResult)
@@ -112,11 +127,11 @@ def analyze_image(
             status.HTTP_400_BAD_REQUEST, "사진이나 설명 중 하나는 필요해요."
         )
 
-    public_url: str | None = None
+    photo_url: str | None = None
     abs_path: Path | None = None
     screening: dict = {}
     if file is not None:
-        saved_path, public_url, screening = save_meal_image(file, source=source)
+        saved_path, photo_url, screening = save_meal_image(file, source=source)
         abs_path = Path(saved_path)
     saved = time.perf_counter()
 
@@ -128,7 +143,7 @@ def analyze_image(
     _log_analysis(
         db,
         user_id=user.id,
-        image_path=public_url,
+        image_path=photo_url,
         model=data.get("_model_used"),
         item_count=len(items),
         save_ms=round((saved - started) * 1000),
@@ -142,7 +157,7 @@ def analyze_image(
     )
     return AIAnalysisResult(
         analysis_id=str(uuid.uuid4()),
-        image_path=public_url,
+        image_path=photo_url,
         items=items,
         suggested_description=data.get("suggested_description"),
         calories=data.get("calories"),
@@ -232,7 +247,7 @@ def create_meal(
         protein_g=payload.protein_g,
         carbs_g=payload.carbs_g,
         fat_g=payload.fat_g,
-        image_path=payload.image_path,
+        image_path=photo_for_save(db, current_user.id, payload.image_path),
         ai_summary=payload.ai_summary,
         ai_comment=payload.ai_comment,
         ai_notes=payload.ai_notes,
@@ -339,9 +354,19 @@ def update_meal(
             if changes["items"]
             else None
         )
+    old_photo = meal.image_path
+    if "image_path" in changes:
+        changes["image_path"] = photo_for_save(
+            db, current_user.id, changes["image_path"], current=old_photo
+        )
     for field, value in changes.items():
         setattr(meal, field, value)
+    # 사진을 바꾸거나 뺐으면 옛 파일을 지운다. 같은 사진이면 아래 확인에서 '쓰는 중'으로 걸러진다.
+    deletion_id = None
+    if meal.image_path != old_photo:
+        deletion_id = queue_photo_deletion(db, old_photo)
     db.commit()
+    run_photo_deletion(db, deletion_id)
     db.refresh(meal)
     return meal
 
@@ -353,5 +378,8 @@ def delete_meal(
     current_user: User = Depends(get_current_user),
 ) -> None:
     meal = _get_owned_meal(meal_id, db, current_user)
+    # 지울 파일을 식단 삭제와 함께 적어 두고, 파일은 그다음에 지운다(실패해도 식단은 지워진다).
+    deletion_id = queue_photo_deletion(db, meal.image_path)
     db.delete(meal)
     db.commit()
+    run_photo_deletion(db, deletion_id)

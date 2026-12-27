@@ -173,6 +173,14 @@ function Diet() {
   const [editingMeal, setEditingMeal] = useState(null);
   // 저장·삭제 후 그날 현황/목록을 다시 불러오기 위한 카운터
   const [dayVersion, setDayVersion] = useState(0);
+  // 사진 주소는 1시간쯤 뒤 만료된다. 화면을 오래 켜 둬서 사진이 안 뜨면 새 주소를 받아온다.
+  // (다른 이유로 계속 실패할 때 요청이 되풀이되지 않게 1분에 한 번만)
+  const photoRefreshedAt = useRef(0);
+  function handlePhotoError() {
+    if (Date.now() - photoRefreshedAt.current < 60_000) return;
+    photoRefreshedAt.current = Date.now();
+    setDayVersion((v) => v + 1);
+  }
   // 기록 모드 — "diet"(식단) / "exercise"(운동). 한 화면에서 토글로 전환.
   const [mode, setMode] = useState("diet");
   // 기록할 날짜("YYYY-MM-DD"). 식단/운동 공용 — 토글을 오가도 유지된다.
@@ -195,6 +203,9 @@ function Diet() {
   const hasRecord = currentMealStatus?.state === "done";
   const selectedMealLabel = currentMealStatus?.label ?? "";
   const shouldShowUploadUI = !viewOnly && (!hasRecord || isAdding || editingMeal != null);
+  // 수정 중에도 목록이 새로 받은 사진 주소를 쓴다.
+  const editingPhoto =
+    editingMeal && (savedMeals.find((m) => m.id === editingMeal.id) ?? editingMeal).image_path;
   const mealsOfType = savedMeals.filter((m) => m.meal_type === selectedMealType);
 
   const resultRef = useRef(null);
@@ -807,8 +818,13 @@ function Diet() {
           <section className="meal-photo-card">
             {editingMeal ? (
               <div className="meal-upload-area">
-                {editingMeal.image_path && (
-                  <img src={assetUrl(editingMeal.image_path)} alt="" className="meal-edit-image" />
+                {editingPhoto && (
+                  <img
+                    src={assetUrl(editingPhoto)}
+                    alt=""
+                    className="meal-edit-image"
+                    onError={handlePhotoError}
+                  />
                 )}
                 <p className="meal-upload-title">{selectedMealLabel} 기록 수정 중</p>
                 <p className="meal-upload-sub">아래에서 내용을 고친 뒤 저장하세요</p>
@@ -833,7 +849,12 @@ function Diet() {
                     {mealsOfType.map((m) => (
                       <li key={m.id} className="saved-meal">
                         {m.image_path && (
-                          <img src={assetUrl(m.image_path)} alt="" className="saved-meal-thumb" />
+                          <img
+                            src={assetUrl(m.image_path)}
+                            alt=""
+                            className="saved-meal-thumb"
+                            onError={handlePhotoError}
+                          />
                         )}
                         <div className="saved-meal-body">
                           <p className="saved-meal-menu">{m.menu || "메뉴 이름 없음"}</p>

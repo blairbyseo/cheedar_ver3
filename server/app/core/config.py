@@ -1,6 +1,6 @@
 from functools import lru_cache
 
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -83,6 +83,14 @@ class Settings(BaseSettings):
     # 로컬 개발에선 2번(aws configure)이면 충분하므로 키는 None 으로 둠.
     aws_region: str = "ap-northeast-2"
     s3_bucket: str = "cheddar-0519"
+    # 식단 사진 주소의 유효 시간. 서버는 같은 사진에 reuse 초 동안 같은 주소를 주므로
+    # 받은 주소에 남은 시간은 (ttl - reuse) ~ ttl 이다. 기본 60~90분.
+    meal_photo_url_ttl_seconds: int = Field(default=5400, ge=60, le=43200)
+    meal_photo_url_reuse_seconds: int = Field(default=1800, ge=1)
+    # 옛 체다 서버에서 옮겨 온 식단 사진이 든 버킷(쉼표 구분). 여기 적은 버킷의 사진도 서명해서 준다.
+    # 서버 계정에 그 버킷의 s3:GetObject 권한을 준 뒤에만 적는다 — 없으면 사진이 안 열린다.
+    # 이 버킷의 파일은 지우지 않는다.
+    s3_legacy_photo_buckets: str = ""
     aws_access_key_id: str | None = None
     aws_secret_access_key: str | None = None
 
@@ -126,6 +134,16 @@ class Settings(BaseSettings):
     # When true, /api/auth/dev-login endpoint is enabled — bypasses Kakao for
     # local testing. Must be False in production.
     allow_dev_login: bool = False
+
+    @model_validator(mode="after")
+    def _photo_url_times(self) -> "Settings":
+        if self.meal_photo_url_reuse_seconds >= self.meal_photo_url_ttl_seconds:
+            raise ValueError("MEAL_PHOTO_URL_REUSE_SECONDS 는 TTL 보다 짧아야 합니다.")
+        return self
+
+    @property
+    def legacy_photo_buckets(self) -> frozenset[str]:
+        return frozenset(b.strip() for b in self.s3_legacy_photo_buckets.split(",") if b.strip())
 
     @property
     def cors_origin_list(self) -> list[str]:

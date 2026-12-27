@@ -3,9 +3,10 @@ from datetime import datetime
 
 import unicodedata
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, Field, field_serializer, field_validator, model_validator
 
 from app.models.meal import MealType
+from app.services.meal_photos import view_url
 
 # 이모지·기호로 보는 유니코드 분류(2026-12-17 사용자 요청: 식단 기록에 이모지·특수 문자 막기).
 # 화면은 한글·영어·숫자·공백·쉼표·마침표·괄호만 받고, 서버는 예전 앱 대비로 이모지·기호만 지운다
@@ -124,6 +125,10 @@ class MealOut(BaseModel):
     created_at: datetime
     updated_at: datetime
 
+    # DB 의 원래 주소를 잠깐 쓸 수 있는 서명된 주소로 바꿔 내보낸다. 이 응답을 돌려주는
+    # 라우트는 반드시 본인 또는 볼 권한이 있는 관리자인지 먼저 확인해야 한다.
+    _sign_photo = field_serializer("image_path")(view_url)
+
     class Config:
         from_attributes = True
 
@@ -154,6 +159,8 @@ class AIAnalysisResult(BaseModel):
     foods: list[str] = []
     confidence: float | None = None
     notes: str | None = None
+
+    _sign_photo = field_serializer("image_path")(view_url)
 
 
 class AnalyzeItemRequest(BaseModel):
