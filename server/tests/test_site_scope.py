@@ -117,6 +117,7 @@ _BODIES = {
     "/api/admin/safety-events/{event_id}": {"status": "resolved"},
     "/api/admin/reward-claims/{claim_id}": {"status": "paid"},
     "/api/admin/inquiries/{inquiry_id}": {"is_resolved": True},
+    "/api/admin/reward-visibility": {"enabled": True},
     "/api/admin/invite-codes": {"code": "NEWCODE1"},
     "/api/admin/invite-codes/{invite_id}": {"is_active": False},
     "/api/admin/sites": {"code": "new", "name": "새 기관"},

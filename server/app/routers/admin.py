@@ -12,10 +12,18 @@ from sqlalchemy.orm import Session, undefer
 from app.core.config import get_settings
 from app.core.database import get_db
 from app.core.deps import get_current_admin
-from app.core.scope import Scope, get_scope, kind, normalize_site_code, site_gate
+from app.core.scope import (
+    Scope,
+    get_scope,
+    kind,
+    normalize_site_code,
+    require_super,
+    site_gate,
+)
 from app.schemas.health import SLEEP_DETAIL_FIELDS
 from app.services.account import anonymize_user
 from app.services.motivation import admin_history as motivation_admin_history
+from app.services.reward_visibility import list_changes, set_reward_visible
 from app.services.sleep_raw_export import build_sleep_raw_xlsx
 from app.models.chat import ChatMessage, ChatRole
 from app.models.daily_sleep import DailySleep
@@ -66,6 +74,8 @@ from app.schemas.rewards import (
     AdminRewardClaimItem,
     AdminRewardClaimListResponse,
     AdminRewardClaimUpdateRequest,
+    RewardVisibilityOut,
+    RewardVisibilityUpdateRequest,
 )
 
 # 모든 엔드포인트가 get_current_admin 으로 보호된다 — 관리자가 아니면 403.
@@ -1335,6 +1345,35 @@ def update_reward_claim(
 
     user = db.get(User, claim.user_id)
     return _claim_to_item(claim, user)
+
+
+# -- 현금 보상 노출 스위치 (슈퍼 전용) --------------------------------------
+
+def _reward_visibility_out(db: Session) -> RewardVisibilityOut:
+    history = list_changes(db)
+    return RewardVisibilityOut(
+        enabled=bool(history and history[0].enabled), history=history
+    )
+
+
+@router.get(
+    "/reward-visibility",
+    response_model=RewardVisibilityOut,
+    dependencies=[Depends(require_super)],
+)
+def get_reward_visibility(db: Session = Depends(get_db)) -> RewardVisibilityOut:
+    return _reward_visibility_out(db)
+
+
+@router.put("/reward-visibility", response_model=RewardVisibilityOut)
+def put_reward_visibility(
+    body: RewardVisibilityUpdateRequest,
+    db: Session = Depends(get_db),
+    admin: User = Depends(require_super),
+) -> RewardVisibilityOut:
+    """현금 보상 내용을 이용자 화면에 보일지 바꾼다. 신청 기록은 건드리지 않는다."""
+    set_reward_visible(db, body.enabled, admin)
+    return _reward_visibility_out(db)
 
 
 # -- 문의하기 (Inquiry) -----------------------------------------------------

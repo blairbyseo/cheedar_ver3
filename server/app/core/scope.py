@@ -163,7 +163,7 @@ SITE_OPEN: frozenset[tuple[str, str]] = frozenset(
     }
 )
 # 일부러 닫아 둔 것: 회원 강제 탈퇴(POST users/{user_id}/withdraw — 되돌릴 수 없어 운영팀만),
-# 초대코드, 구글시트 바로가기(/links), 기관 관리(/sites).
+# 초대코드, 구글시트 바로가기(/links), 기관 관리(/sites), 현금 보상 노출 스위치(/reward-visibility).
 
 
 def site_gate(

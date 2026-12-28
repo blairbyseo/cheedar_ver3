@@ -988,3 +988,34 @@ button { font-family: inherit; cursor: pointer; }
 .site-member-search input {
   flex: 1; padding: 8px 12px; border: 1px solid var(--border-light); border-radius: 8px; font-size: 14px;
 }
+
+/* 현금 보상 노출 스위치 (슈퍼 전용) */
+.reward-visibility {
+  margin-bottom: 24px;
+  padding: 18px 20px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+.reward-visibility-row { display: flex; align-items: center; justify-content: space-between; gap: 24px; }
+.reward-visibility h2 { font-size: 16px; margin: 0 0 4px; }
+.reward-visibility-row p { margin: 0; }
+.reward-visibility-row ~ * { margin: 12px 0 0; }
+.reward-visibility summary { cursor: pointer; font-size: 13px; }
+.reward-visibility ul { margin: 8px 0 0; padding-left: 18px; font-size: 13px; }
+.reward-visibility-switch {
+  display: inline-flex; align-items: center; gap: 8px; flex-shrink: 0;
+  padding: 0; border: 0; background: none; color: inherit;
+  font: inherit; font-size: 14px; font-weight: 600; cursor: pointer;
+}
+.reward-visibility-switch:disabled { opacity: 0.5; cursor: default; }
+.reward-visibility-knob {
+  position: relative; width: 44px; height: 26px; border-radius: 13px;
+  background: #a8a29e; transition: background 0.15s;
+}
+.reward-visibility-knob::after {
+  content: ""; position: absolute; top: 3px; left: 3px; width: 20px; height: 20px;
+  border-radius: 50%; background: #fff; transition: transform 0.15s;
+}
+.reward-visibility-switch[aria-checked="true"] .reward-visibility-knob { background: #047857; }
+.reward-visibility-switch[aria-checked="true"] .reward-visibility-knob::after { transform: translateX(18px); }

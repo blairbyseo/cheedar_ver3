@@ -11,6 +11,7 @@ from app.models.meal_photo_deletion import MealPhotoDeletion
 from app.models.motivation import MotivationCheck
 from app.models.points import PointHistory
 from app.models.reward import KIND_FINAL_LEVEL, RewardClaim, RewardClaimStatus
+from app.models.reward_visibility import RewardVisibilityChange
 from app.models.sleep_empty_night import SleepEmptyNight
 from app.models.sleep_reference import SleepReferenceSession
 from app.models.step_reference import StepReferenceDay
@@ -46,6 +47,7 @@ __all__ = [
     "RewardClaim",
     "RewardClaimStatus",
     "KIND_FINAL_LEVEL",
+    "RewardVisibilityChange",
     "ExerciseLog",
     "Inquiry",
     "InviteCode",

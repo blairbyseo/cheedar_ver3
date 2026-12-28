@@ -190,6 +190,11 @@ export const api = {
       body: JSON.stringify({ status, admin_note: adminNote ?? null }),
     }),
 
+  // --- 현금 보상 노출 스위치 (슈퍼 전용) --- 응답: { enabled, history }
+  rewardVisibility: () => request("/admin/reward-visibility"),
+  setRewardVisibility: (enabled) =>
+    request("/admin/reward-visibility", { method: "PUT", body: JSON.stringify({ enabled }) }),
+
   // --- 기관 관리 (슈퍼 전용) ---
   sites: () => request("/admin/sites"),
   createSite: ({ code, name }) =>

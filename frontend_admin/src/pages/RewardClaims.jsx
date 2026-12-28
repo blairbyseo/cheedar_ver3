@@ -3,6 +3,8 @@ import { useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 
 import { api } from "../api/api";
+import { useAuth } from "../auth/AuthContext";
+import RewardVisibilitySwitch from "../components/RewardVisibilitySwitch";
 
 // 탭(상태 필터) — key 가 백엔드 status 쿼리값. "all" 은 쿼리 없이 전체.
 const FILTERS = [
@@ -21,6 +23,7 @@ const STATUS_META = {
 
 export default function RewardClaims() {
   const navigate = useNavigate();
+  const { scope } = useAuth();
   const [filter, setFilter] = useState("pending");
   const [data, setData] = useState(null); // { items, total, counts }
   const [error, setError] = useState("");
@@ -66,6 +69,8 @@ export default function RewardClaims() {
           처리하세요. 먼저 신청한 순서대로 정렬됩니다.
         </p>
       </header>
+
+      {scope?.kind === "super" && <RewardVisibilitySwitch />}
 
       <div className="tabs">
         {FILTERS.map((f) => (
