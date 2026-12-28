@@ -9,11 +9,12 @@
 - API 응답(`MealOut`, `AIAnalysisResult`)이 나갈 때 60~90분짜리 서명된 주소로 바뀐다. 라우트가 본인·관리자 권한을 먼저 확인한다.
 - 앱이 돌려보낸 주소는 서명을 떼고, 본인이 올린 사진일 때만 저장한다(아니면 400).
 - 식단 삭제·사진 교체 때 지울 파일을 `meal_photo_deletions` 에 적는다. **실제로 지울지는 `MEAL_PHOTO_DELETE_FILES` 가 정한다.**
-  - 끔(기본, 2026-12-28~): 파일은 S3 와 서버에 그대로 남는다. 재시도 명령도 지우지 않는다.
-    지운 식단의 사진을 연구용으로 남길지 교수님 확인을 기다리는 중이다.
+  - 끔(기본, 2026-12-28~): 파일을 연구용으로 S3 와 서버에 그대로 남긴다. 재시도 명령도 지우지 않는다.
   - 켬: 바로 지운다. 다른 식단이 쓰면 남긴다. 실패하면 목록에 남아 다음 삭제 때 다시 시도한다.
     꺼져 있는 동안 쌓인 것은 다음 식단 삭제 때 3개씩, 또는 `python -m app.scripts.retry_photo_deletions --run` 으로 한꺼번에 지운다.
-  - 회원 탈퇴 때는 이 설정과 상관없이 식단에 붙은 사진을 지운다(예전과 같음).
+- **회원이 탈퇴하면 이 설정과 상관없이 그 회원의 사진을 모두 지운다.** 식단에 붙은 사진과, 전에 지우거나 바꿔서 남겨 둔 사진
+  (`meal_photo_deletions.user_id`)이 대상이다. 탈퇴하지 않은 다른 회원이 쓰거나 그 회원 몫으로 남겨 둔 파일은 남긴다.
+  실패하면 목록에 남아 다음 식단 삭제 때 조금씩, 또는 `python -m app.scripts.retry_photo_deletions --run` 으로 다시 지운다.
 - 코드: `server/app/services/meal_photos.py`, 시험: `server/tests/test_meal_photo_access.py`
 
 서버 계정에 필요한 권한: `arn:aws:s3:::cheddar-0519/meals/*` 의 `s3:PutObject`, `s3:GetObject`, `s3:DeleteObject`.

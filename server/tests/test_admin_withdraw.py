@@ -17,9 +17,12 @@ from app.models.sleep_empty_night import SleepEmptyNight
 from app.models.step_reference import StepReferenceDay
 from app.models.daily_steps import DailySteps
 from app.models.meal import Meal, MealType
+from app.models.meal_photo_deletion import MealPhotoDeletion
 from app.models.points import PointHistory
 from app.models.site import UserSite
 from app.models.user import User
+
+PHOTO = "https://cheddar-0519.s3.ap-northeast-2.amazonaws.com/meals/" + "a" * 32 + ".jpg"
 
 
 @pytest.fixture
@@ -31,7 +34,7 @@ def ctx(monkeypatch):
         engine,
         tables=[
             User.__table__, UserSite.__table__,
-            Meal.__table__,
+            Meal.__table__, MealPhotoDeletion.__table__,
             DailySteps.__table__,
             DailySleep.__table__,
             SleepReferenceSession.__table__,
@@ -43,7 +46,7 @@ def ctx(monkeypatch):
     )
     deleted_files: list[str] = []
     monkeypatch.setattr(
-        "app.services.account.delete_meal_image", lambda p: deleted_files.append(p)
+        "app.services.meal_photos.delete_meal_image", lambda p: deleted_files.append(p) or True
     )
     monkeypatch.setattr("app.services.account.delete_profile_image", lambda p: None)
     monkeypatch.setattr("app.services.account.apple_service.revoke_token", lambda t: None)
@@ -63,7 +66,7 @@ def ctx(monkeypatch):
                     meal_type=MealType("breakfast"),
                     eaten_on=date(2026, 11, 1),
                     calories=500,
-                    image_path="/uploads/meal.jpg",
+                    image_path=PHOTO,
                 ),
                 DailySteps(user_id=target.id, day=date(2026, 11, 1), steps=1000, source="phone_sensor"),
             ]
@@ -91,7 +94,7 @@ def test_admin_withdraw_anonymizes_user(ctx):
     # 식단 기록(영양수치)은 남고 사진만 끊긴다
     meal = session.execute(select(Meal).where(Meal.user_id == target.id)).scalar_one()
     assert meal.calories == 500 and meal.image_path is None
-    assert deleted_files == ["/uploads/meal.jpg"]
+    assert deleted_files == [PHOTO]
     # 건강 데이터는 지워진다
     assert session.execute(select(DailySteps).where(DailySteps.user_id == target.id)).first() is None
 

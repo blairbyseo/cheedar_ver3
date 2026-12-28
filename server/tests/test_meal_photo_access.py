@@ -19,7 +19,7 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from app.core.database import Base, get_db
-from app.core.security import create_access_token
+from app.core.security import create_access_token, hash_password
 from app.main import app
 from app.models.meal import Meal, MealType
 from app.models.meal_analysis_log import MealAnalysisLog
@@ -27,6 +27,7 @@ from app.models.meal_photo_deletion import MealPhotoDeletion
 from app.models.site import Site, UserSite
 from app.models.user import User
 from app.routers import meals as meals_router
+from app.scripts import retry_photo_deletions
 from app.services import meal_photos, uploads
 from tests.fake_s3 import KEY_ID, SECRET, FakeS3
 
@@ -430,14 +431,13 @@ def test_unexpected_error_while_deleting_does_not_break_the_response(w, deleting
     assert w.pending() == 1
 
 
-def test_withdrawal_queues_photos_it_could_not_delete(w, monkeypatch):
+def test_withdrawal_queues_photos_it_could_not_delete(w):
     link = w.upload()
     w.save(link)
     w.s3.fail_deletes = True
     assert w.call("ops", "POST", f"/api/admin/users/{w.ids['me']}/withdraw").status_code == 204
     assert w.has_file(link) and w.pending() == 1
     w.s3.fail_deletes = False
-    monkeypatch.setattr(uploads.settings, "meal_photo_delete_files", True)
     with w.Session() as s:
         assert meal_photos.retry_pending(s, limit=10) == (1, 0)
     assert not w.has_file(link)
@@ -493,11 +493,169 @@ def test_off_does_not_record_file_still_used_by_another_meal(w):
     assert w.has_file(link) and w.pending() == 1
 
 
-def test_withdrawal_still_deletes_photos_when_off(w):
+# -- 회원 탈퇴: 설정이 꺼져 있어도 그 회원의 사진은 모두 지운다 ----------------
+
+
+def withdraw(w, who="me", by="admin"):
+    if by == "self":
+        with w.Session() as s:
+            s.get(User, w.ids[who]).password_hash = hash_password("pw-for-test")
+            s.commit()
+        r = w.call(who, "POST", "/api/auth/me/withdraw", json={"password": "pw-for-test"})
+    else:
+        r = w.call("ops", "POST", f"/api/admin/users/{w.ids[who]}/withdraw")
+    assert r.status_code == 204, r.text
+
+
+def keep_photo(w, who="me") -> str:
+    """식단을 지워서 연구용으로 남은 사진."""
+    link = w.upload(who)
+    assert w.call(who, "DELETE", f"/api/meals/{w.save(link, who).json()['id']}").status_code == 204
+    assert w.has_file(link)
+    return link
+
+
+def age_rows(w):
+    """모든 기록을 하루 전 것으로 돌린다(저절로 다시 시도하는 대상이 되게)."""
+    with w.Session() as s:
+        for row in s.scalars(select(MealPhotoDeletion)):
+            row.created_at -= timedelta(days=1)
+            if row.last_tried_at:
+                row.last_tried_at -= timedelta(days=1)
+        s.commit()
+
+
+def run_script(w, monkeypatch, capsys, *args) -> str:
+    monkeypatch.setattr(retry_photo_deletions, "SessionLocal", w.Session)
+    monkeypatch.setattr("sys.argv", ["retry_photo_deletions", *args])
+    retry_photo_deletions.main()
+    return capsys.readouterr().out
+
+
+@pytest.mark.parametrize("by", ["self", "admin"])
+@pytest.mark.parametrize("on", [False, True])
+def test_withdrawal_deletes_current_and_kept_photos(w, monkeypatch, by, on):
+    kept = keep_photo(w)
+    before, now = w.upload(), w.upload()
+    meal = w.save(before).json()["id"]
+    assert w.call("me", "PATCH", f"/api/meals/{meal}", json={"image_path": now}).status_code == 200
+    others = keep_photo(w, "other")
+    monkeypatch.setattr(uploads.settings, "meal_photo_delete_files", on)
+    withdraw(w, by=by)
+    for url in (kept, before, now):
+        assert not w.has_file(url)
+        assert not (w.upload_dir / meal_photos.parse_photo_url(url).key).exists()
+    assert w.stored(meal) is None
+    assert w.has_file(others) and w.pending() == 1
+
+
+def test_kept_photos_of_members_who_stay_are_never_deleted(w, monkeypatch, capsys):
+    kept = [keep_photo(w, "other"), keep_photo(w, "other")]
+    age_rows(w)
+    keep_photo(w)
+    withdraw(w)
+    keep_photo(w, "ops")  # 다른 회원의 식단 삭제(저절로 다시 시도)
+    out = run_script(w, monkeypatch, capsys, "--run")
+    assert "끝남 0개, 실패 0개" in out and "남겨 둔 사진 3개" in out
+    assert all(w.has_file(url) for url in kept)
+
+
+@pytest.mark.parametrize("how", ["script", "next_delete"])
+def test_failed_withdrawal_deletes_are_retried_while_off(w, monkeypatch, capsys, how):
+    links = [keep_photo(w), keep_photo(w), w.upload()]
+    w.save(links[2])
+    others = keep_photo(w, "other")
+    w.s3.fail_deletes = True
+    withdraw(w)
+    assert all(w.has_file(url) for url in links)
+    assert "못 지운 사진 3개" in run_script(w, monkeypatch, capsys)
+    # 저장소가 응답하지 않으면 두 번만 시도하고 탈퇴를 끝낸다
+    assert [m for m, _, _ in w.s3.log].count("DELETE") == 2
+    w.s3.fail_deletes = False
+    if how == "script":
+        assert "끝남 3개, 실패 0개" in run_script(w, monkeypatch, capsys, "--run")
+    else:
+        age_rows(w)
+        keep_photo(w, "other")
+    assert not any(w.has_file(url) for url in links) and w.has_file(others)
+
+
+def test_withdrawal_survives_unexpected_error(w, monkeypatch):
     link = w.upload()
     w.save(link)
-    assert w.call("ops", "POST", f"/api/admin/users/{w.ids['me']}/withdraw").status_code == 204
+    with monkeypatch.context() as m:
+        m.setattr(meal_photos, "delete_meal_image", lambda p: 1 / 0)
+        withdraw(w)
+    with w.Session() as s:
+        assert s.get(User, w.ids["me"]).deleted_at is not None
+        assert meal_photos.retry_pending(s, limit=10) == (1, 0)
+    assert not w.has_file(link)
+
+
+def test_withdrawal_leaves_file_used_by_another_member(w):
+    link = w.upload()
+    w.save(link)
+    theirs = w.add_meal(w.stored(w.save(link).json()["id"]), "other")
+    withdraw(w)
+    assert w.has_file(link) and w.stored(theirs) and w.pending() == 0
+    # 남은 회원이 식단을 지우면 그 회원 몫으로 남고, 그 회원까지 탈퇴하면 지워진다
+    w.call("other", "DELETE", f"/api/meals/{theirs}")
+    assert w.has_file(link) and w.pending() == 1
+    withdraw(w, "other")
     assert not w.has_file(link) and w.pending() == 0
+
+
+def test_withdrawal_leaves_file_kept_for_another_member(w):
+    """내가 지운 식단의 사진을 다른 회원 식단이 쓰다가 그 회원이 탈퇴해도, 내 몫은 남는다."""
+    link = w.upload()
+    meal = w.save(link).json()["id"]
+    w.add_meal(w.stored(meal), "other")
+    w.call("me", "DELETE", f"/api/meals/{meal}")
+    withdraw(w, "other")
+    assert w.has_file(link) and w.pending() == 1
+    withdraw(w)
+    assert not w.has_file(link) and w.pending() == 0
+
+
+def test_rows_without_owner_are_left_alone(w, monkeypatch, capsys):
+    """주인을 모르는 기록은 탈퇴로도 재시도 명령으로도 지우지 않고, 개수만 알려 준다."""
+    link = keep_photo(w)
+    with w.Session() as s:
+        s.scalars(select(MealPhotoDeletion)).one().user_id = None
+        s.commit()
+    withdraw(w)
+    assert "주인을 모르는 사진 1개" in run_script(w, monkeypatch, capsys, "--run")
+    assert w.has_file(link)
+
+
+def test_file_also_listed_without_owner_is_kept(w):
+    """같은 파일이 주인을 모르는 기록에도 있으면 다른 회원 것일 수 있어 남긴다."""
+    link = w.upload()
+    meal = w.save(link).json()["id"]
+    with w.Session() as s:
+        s.add(MealPhotoDeletion(image_path=s.get(Meal, meal).image_path))
+        s.commit()
+    withdraw(w)
+    assert w.has_file(link) and w.pending() == 1
+
+
+def test_withdrawal_does_not_touch_old_bucket(w):
+    ref = meal_photos.parse_photo_url(LEGACY)
+    w.s3.objects[(ref.bucket, ref.key)] = (b"old", "image/jpeg")
+    meal = w.add_meal(LEGACY)
+    withdraw(w)
+    assert (ref.bucket, ref.key) in w.s3.objects
+    assert not [m for m, _, _ in w.s3.log if m == "DELETE"]
+    assert w.stored(meal) is None and w.pending() == 0
+
+
+def test_analysis_log_address_matches_deletion_list(w):
+    """0040 이 예전 기록의 주인을 찾는 근거 — 두 표의 주소가 글자까지 같다."""
+    keep_photo(w)
+    with w.Session() as s:
+        row = s.scalars(select(MealPhotoDeletion)).one()
+        log = s.scalars(select(MealAnalysisLog)).one()
+        assert (row.image_path, row.user_id) == (log.image_path, log.user_id)
 
 
 # -- 프로필 사진 · 저장소 ----------------------------------------------------

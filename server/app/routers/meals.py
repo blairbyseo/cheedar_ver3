@@ -361,10 +361,11 @@ def update_meal(
         )
     for field, value in changes.items():
         setattr(meal, field, value)
-    # 사진을 바꾸거나 뺐으면 옛 파일을 지운다. 같은 사진이면 아래 확인에서 '쓰는 중'으로 걸러진다.
+    # 사진을 바꾸거나 뺐으면 옛 파일을 적어 둔다(지울지는 meal_photos 가 정한다).
+    # 같은 사진이면 아래 확인에서 '쓰는 중'으로 걸러진다.
     deletion_id = None
     if meal.image_path != old_photo:
-        deletion_id = queue_photo_deletion(db, old_photo)
+        deletion_id = queue_photo_deletion(db, old_photo, current_user.id)
     db.commit()
     run_photo_deletion(db, deletion_id)
     db.refresh(meal)
@@ -378,8 +379,8 @@ def delete_meal(
     current_user: User = Depends(get_current_user),
 ) -> None:
     meal = _get_owned_meal(meal_id, db, current_user)
-    # 지울 파일을 식단 삭제와 함께 적어 두고, 파일은 그다음에 지운다(실패해도 식단은 지워진다).
-    deletion_id = queue_photo_deletion(db, meal.image_path)
+    # 지울 파일을 식단 삭제와 함께 적어 두고, 파일은 그다음에 처리한다(실패해도 식단은 지워진다).
+    deletion_id = queue_photo_deletion(db, meal.image_path, current_user.id)
     db.delete(meal)
     db.commit()
     run_photo_deletion(db, deletion_id)

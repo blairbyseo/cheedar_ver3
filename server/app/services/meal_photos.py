@@ -8,13 +8,16 @@
    확인한 뒤에만 저장한다(photo_for_save).
 4. 식단이 지워지거나 사진이 바뀌면 파일도 지운다. 지울 목록을 식단 변경과 같은
    트랜잭션에 적어 두므로(queue_photo_deletion) 파일 삭제가 실패해도 다시 시도할 수 있다.
-   settings.meal_photo_delete_files 가 꺼져 있으면(기본) 적어 두기만 하고 파일은 남긴다.
+   settings.meal_photo_delete_files 가 꺼져 있으면(기본) 적어 두기만 하고 파일은 연구용으로 남긴다.
+5. 회원이 탈퇴하면 설정과 상관없이 그 회원의 사진을 모두 지운다 — 남겨 둔 것까지
+   (delete_photos_of_withdrawn).
 """
 
 import logging
 import re
 import time
 from datetime import datetime, timedelta, timezone
+from enum import Enum
 from functools import lru_cache
 from pathlib import Path
 from typing import NamedTuple
@@ -23,12 +26,13 @@ from urllib.parse import unquote, urlsplit
 from botocore.config import Config
 from botocore.exceptions import BotoCoreError, ClientError
 from fastapi import HTTPException, status
-from sqlalchemy import delete, or_, select
+from sqlalchemy import delete, func, or_, select, true
 from sqlalchemy.orm import Session
 
 from app.models.meal import Meal
 from app.models.meal_analysis_log import MealAnalysisLog
 from app.models.meal_photo_deletion import MealPhotoDeletion
+from app.models.user import User
 from app.services import uploads
 
 logger = logging.getLogger(__name__)
@@ -204,49 +208,90 @@ def _error_name(exc: Exception) -> str:
     return type(exc).__name__
 
 
-def queue_photo_deletion(db: Session, stored: str | None) -> int | None:
-    """지울 사진을 적어 둔다(commit 은 부르는 쪽). 지울 것이 없으면 None."""
+def queue_photo_deletion(db: Session, stored: str | None, user_id: int) -> int | None:
+    """식단에서 떨어져 나온 사진을 주인과 함께 적는다(commit 은 부르는 쪽). 우리 파일이 아니면 None."""
     ref = parse_photo_url(stored)
     if not is_our_photo(ref):
         return None
-    row = MealPhotoDeletion(image_path=canonical_url(ref))
+    row = MealPhotoDeletion(image_path=canonical_url(ref), user_id=user_id)
     db.add(row)
     db.flush()
     return row.id
 
 
-def _photo_in_use(db: Session, ref: PhotoRef) -> bool:
-    paths = db.scalars(select(Meal.image_path).where(_rows_with(Meal.image_path, ref)))
+# 탈퇴한 회원의 사진인지. 주인을 모르는 행(user_id 없음)은 해당하지 않는다.
+_OWNER_WITHDRAWN = MealPhotoDeletion.user_id.in_(select(User.id).where(User.deleted_at.is_not(None)))
+
+
+def _may_delete():
+    """파일을 지워도 되는 행의 조건 — 지울지 말지는 여기서만 정한다.
+
+    설정이 꺼져 있으면(기본) 탈퇴한 회원의 사진만 지운다. 나머지는 연구용으로 남긴다.
+    """
+    return true() if settings.meal_photo_delete_files else _OWNER_WITHDRAWN
+
+
+def _photo_in_use(db: Session, ref: PhotoRef, *where) -> bool:
+    paths = db.scalars(select(Meal.image_path).where(_rows_with(Meal.image_path, ref), *where))
     return any(parse_photo_url(p) == ref for p in paths)
 
 
-def _try_deletion(db: Session, row: MealPhotoDeletion) -> bool:
+def _kept_for_someone_else(db: Session, row: MealPhotoDeletion) -> bool:
+    """탈퇴하지 않은 다른 회원 몫으로도 남겨 둔 파일인지(두 회원이 같은 파일을 썼던 경우).
+
+    주인을 모르는 행도 남의 것으로 본다 — 지운 파일은 되돌릴 수 없다.
+    """
+    if settings.meal_photo_delete_files:
+        return False
+    other = select(MealPhotoDeletion.id).where(
+        MealPhotoDeletion.image_path == row.image_path,
+        or_(MealPhotoDeletion.user_id.is_(None), ~_OWNER_WITHDRAWN),
+    )
+    return db.scalar(other.limit(1)) is not None
+
+
+class Outcome(Enum):
+    DONE = "done"      # 지웠거나, 다른 식단·회원이 써서 목록에서 뺐다
+    KEPT = "kept"      # 연구용으로 남겨 둔다
+    FAILED = "failed"  # 지우지 못했다 — 다시 시도한다
+
+
+def _try_deletion(db: Session, row: MealPhotoDeletion) -> Outcome:
     ref = parse_photo_url(row.image_path)
+    allowed = select(MealPhotoDeletion.id).where(MealPhotoDeletion.id == row.id, _may_delete())
+    if db.scalar(allowed) is None:
+        # 주인의 다른 식단에 아직 붙어 있으면 적어 둘 필요가 없다. 남의 식단에만 붙어 있으면
+        # 계속 적어 둔다 — 그 회원이 탈퇴할 때 이 회원 몫의 사진까지 지워지지 않게.
+        if not _photo_in_use(db, ref, Meal.user_id == row.user_id):
+            return Outcome.KEPT
+        db.delete(row)
+        db.commit()
+        return Outcome.DONE
     # 다른 식단이 같은 파일을 쓰면 지우지 않는다. 그 식단이 지워질 때 다시 적힌다.
-    in_use = _photo_in_use(db, ref)
-    if not in_use and not settings.meal_photo_delete_files:
-        return False  # 적어 둔 채로 남긴다
-    done = in_use or delete_meal_image(row.image_path)
+    done = (
+        _photo_in_use(db, ref)
+        or _kept_for_someone_else(db, row)
+        or delete_meal_image(row.image_path)
+    )
     if done:
         db.execute(delete(MealPhotoDeletion).where(MealPhotoDeletion.id == row.id))
     else:
         row.attempts += 1
         row.last_tried_at = datetime.now(timezone.utc)
     db.commit()
-    return done
+    return Outcome.DONE if done else Outcome.FAILED
 
 
 def retry_pending(db: Session, limit: int, min_age: timedelta = timedelta(0)) -> tuple[int, int]:
-    """남은 삭제를 오래된 것부터 다시 시도한다. (끝난 수, 실패한 수)
+    """지워도 되는데 남아 있는 파일을 오래된 것부터 다시 지운다. (끝난 수, 실패한 수)
 
-    파일 삭제가 꺼져 있으면 아무것도 하지 않는다.
+    연구용으로 남겨 둔 사진은 건드리지 않는다(_may_delete).
     """
-    if not settings.meal_photo_delete_files:
-        return 0, 0
     before = datetime.now(timezone.utc) - min_age
     rows = db.scalars(
         select(MealPhotoDeletion)
         .where(
+            _may_delete(),
             or_(
                 MealPhotoDeletion.last_tried_at.is_(None),
                 MealPhotoDeletion.last_tried_at <= before,
@@ -257,20 +302,53 @@ def retry_pending(db: Session, limit: int, min_age: timedelta = timedelta(0)) ->
         .limit(limit)
     ).all()
     results = [_try_deletion(db, row) for row in rows]
-    return results.count(True), results.count(False)
+    return results.count(Outcome.DONE), results.count(Outcome.FAILED)
+
+
+def pending_counts(db: Session) -> tuple[int, int, int]:
+    """목록에 남은 사진 수: (탈퇴한 회원 것, 탈퇴하지 않은 회원 것, 주인을 모르는 것)"""
+
+    def count(*where) -> int:
+        return db.scalar(select(func.count()).select_from(MealPhotoDeletion).where(*where))
+
+    withdrawn = count(_OWNER_WITHDRAWN)
+    unknown = count(MealPhotoDeletion.user_id.is_(None))
+    return withdrawn, count() - withdrawn - unknown, unknown
 
 
 def run_photo_deletion(db: Session, row_id: int | None) -> None:
     """식단 변경을 commit 한 뒤에 부른다. 무엇이 실패해도 예외를 던지지 않는다.
 
-    이번 파일이 지워졌으면 전에 실패해 남은 것도 몇 개 다시 시도한다.
+    저장소에 문제가 없어 보이면, 전에 지우다 실패해 남은 것도 몇 개 다시 시도한다.
     """
     if row_id is None:
         return
     try:
         row = db.get(MealPhotoDeletion, row_id)
-        if row is not None and _try_deletion(db, row):
+        if row is not None and _try_deletion(db, row) is not Outcome.FAILED:
             retry_pending(db, limit=3, min_age=_RETRY_AFTER)
     except Exception:
         db.rollback()
         logger.exception("meal photo deletion failed")
+
+
+def delete_photos_of_withdrawn(db: Session, user_id: int) -> None:
+    """탈퇴가 확정된(commit 된) 회원의 사진을 모두 지운다. 예외를 던지지 않는다.
+
+    탈퇴 직전에 식단에 붙어 있던 사진과, 전에 지우거나 바꿔서 남겨 둔 사진이 대상이다.
+    두 번 실패하면 저장소 문제로 보고 멈춘다. 남은 것은 목록에 있어 나중에 다시 시도한다.
+    """
+    try:
+        rows = db.scalars(
+            select(MealPhotoDeletion)
+            .where(MealPhotoDeletion.user_id == user_id, _OWNER_WITHDRAWN)
+            .order_by(MealPhotoDeletion.id)
+        ).all()
+        failures = 0
+        for row in rows:
+            failures += _try_deletion(db, row) is Outcome.FAILED
+            if failures >= 2:
+                break
+    except Exception:
+        db.rollback()
+        logger.exception("photo deletion of withdrawn member failed")

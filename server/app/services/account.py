@@ -1,10 +1,8 @@
 """회원 탈퇴(익명화) — 본인 탈퇴(/api/auth/me/withdraw)와 관리자 탈퇴가 같은 규칙을 쓴다."""
 
-import logging
 from datetime import datetime, timezone
 
 from sqlalchemy import delete, select, update
-from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.models.daily_sleep import DailySleep
@@ -15,10 +13,8 @@ from app.models.sleep_reference import SleepReferenceSession
 from app.models.step_reference import StepReferenceDay
 from app.models.user import User
 from app.services import apple as apple_service
-from app.services.meal_photos import delete_meal_image, queue_photo_deletion
+from app.services.meal_photos import delete_photos_of_withdrawn, queue_photo_deletion
 from app.services.uploads import delete_profile_image
-
-logger = logging.getLogger(__name__)
 
 
 def anonymize_user(db: Session, user: User) -> None:
@@ -28,7 +24,8 @@ def anonymize_user(db: Session, user: User) -> None:
     대신 **누구의 기록인지 알 수 없게** 만든다.
 
     - 즉시 제거: 카카오ID, Apple ID(토큰 revoke 포함), AI 동의, 이메일, 비밀번호,
-      닉네임, 프로필 사진(파일까지), 식단 사진 파일(S3 객체까지), 관리자 권한,
+      닉네임, 프로필 사진(파일까지), 식단 사진 파일(S3 객체까지 — 전에 지운 식단에서
+      남겨 둔 것도 포함), 관리자 권한,
       스마트폰 건강 데이터(걸음수·수면 행 자체)
     - 익명으로 유지: 식단 영양수치, 운동, 설문 응답, 감정, 채팅, 포인트
     - user_id 는 `deleted#{id}` 로 치환 — '#' 는 아이디 규칙상 쓸 수 없는
@@ -52,6 +49,9 @@ def anonymize_user(db: Session, user: User) -> None:
     ]
 
     # 2) DB 익명화 — 사진 경로도 함께 끊는다(파일 삭제 후 깨진 링크 방지)
+    # 지울 사진은 탈퇴와 같은 트랜잭션에 적는다 — 중간에 멈추거나 S3 가 실패해도 다시 지울 수 있다.
+    for image_url in meal_images:
+        queue_photo_deletion(db, image_url, user.id)
     db.execute(update(Meal).where(Meal.user_id == user.id).values(image_path=None))
     # 스마트폰 건강 데이터(Health Connect/HealthKit 걸음수·수면)는 통계로도 남기지 않고 지운다.
     # Health Connect 정책상 사용자가 삭제를 요청할 수 있어야 하고, 연구 데이터도 아니다.
@@ -76,12 +76,4 @@ def anonymize_user(db: Session, user: User) -> None:
     # 3) 실제 파일 삭제·Apple 토큰 폐기 (best-effort — 실패해도 탈퇴는 이미 확정)
     apple_service.revoke_token(apple_refresh_token)
     delete_profile_image(old_profile_image)
-    failed = [url for url in meal_images if delete_meal_image(url) is False]
-    # 못 지운 사진은 적어 두고 나중에 다시 시도한다(scripts/retry_photo_deletions).
-    try:
-        for url in failed:
-            queue_photo_deletion(db, url)
-        db.commit()
-    except SQLAlchemyError:
-        db.rollback()
-        logger.exception("could not queue %d photo deletions", len(failed))
+    delete_photos_of_withdrawn(db, user.id)

@@ -13,6 +13,7 @@ from app.main import app
 from app.models.daily_sleep import DailySleep
 from app.models.daily_steps import DailySteps
 from app.models.meal import Meal
+from app.models.meal_photo_deletion import MealPhotoDeletion
 from app.models.sleep_empty_night import SleepEmptyNight
 from app.models.sleep_reference import SleepReferenceSession
 from app.models.step_reference import StepReferenceDay
@@ -36,7 +37,7 @@ NIGHT = {
 @pytest.fixture
 def env(monkeypatch):
     engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
-    models = (User, DailySteps, DailySleep, Meal, SleepReferenceSession, StepReferenceDay, SleepEmptyNight)
+    models = (User, DailySteps, DailySleep, Meal, MealPhotoDeletion, SleepReferenceSession, StepReferenceDay, SleepEmptyNight)
     Base.metadata.create_all(engine, tables=[m.__table__ for m in models])
     monkeypatch.setattr("app.routers.health.kst_today", lambda: date(2026, 12, 9))
     with sessionmaker(bind=engine)() as session:

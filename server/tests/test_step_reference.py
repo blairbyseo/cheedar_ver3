@@ -121,10 +121,12 @@ def test_admin_overview_and_user_detail_compare_steps(client, db_session):
 
 def test_withdraw_deletes_reference_steps(db_session):
     from app.models.meal import Meal
+    from app.models.meal_photo_deletion import MealPhotoDeletion
     from app.services import account
 
     session, user = db_session
-    Meal.__table__.create(session.get_bind(), checkfirst=True)
+    for model in (Meal, MealPhotoDeletion):
+        model.__table__.create(session.get_bind(), checkfirst=True)
     session.add(StepReferenceDay(user_id=user.id, day=TODAY, steps=10, source="healthkit"))
     session.commit()
     account.anonymize_user(session, user)
