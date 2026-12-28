@@ -25,6 +25,7 @@ from app.models.invite_code import InviteCode
 from app.models.meal import Meal, MealType
 from app.models.points import PointHistory
 from app.models.reward import KIND_FINAL_LEVEL, RewardClaim, RewardClaimStatus
+from app.models.reward_visibility import RewardVisibilityChange
 from app.models.safety import RiskLevel, SafetyEvent
 from app.models.site import Site, UserSite
 from app.models.user import User
@@ -91,6 +92,12 @@ def ctx():
             app.dependency_overrides.clear()
 
 
+def show_rewards(ctx):
+    """현금 보상 노출 스위치를 켠다 — 기관 계정의 보상 신청 경로는 켜져 있을 때만 열린다."""
+    ctx.s.add(RewardVisibilityChange(enabled=True, changed_by_login="boss"))
+    ctx.s.commit()
+
+
 def _admin_routes():
     for route in app.routes:
         if isinstance(route, APIRoute) and route.path.startswith("/api/admin"):
@@ -128,8 +135,11 @@ _BODIES = {
 
 # -- 전 라우트 순회 -----------------------------------------------------------
 
+@pytest.mark.parametrize("rewards_on", [False, True])
 @pytest.mark.parametrize("foreign", ["kdj1", "old1"])  # 다른 기관 회원 / 기관 없는 회원
-def test_site_account_every_admin_route_is_closed_or_scoped(ctx, foreign):
+def test_site_account_every_admin_route_is_closed_or_scoped(ctx, foreign, rewards_on):
+    if rewards_on:
+        show_rewards(ctx)
     client = ctx.as_(ctx.ssg_admin)
     routes = list(_admin_routes())
     closed = [r for r in routes if r not in SITE_OPEN]
@@ -139,7 +149,8 @@ def test_site_account_every_admin_route_is_closed_or_scoped(ctx, foreign):
     ids = _ids(ctx, foreign)
     for method, path in routes:
         res = client.request(method, path.format(**ids), json=_BODIES.get(path))
-        if (method, path) not in SITE_OPEN:
+        hidden = "/reward-claims" in path and not rewards_on
+        if (method, path) not in SITE_OPEN or hidden:
             assert res.status_code == 403, f"{method} {path} → {res.status_code} (닫힌 경로는 403)"
         elif "{" in path:
             assert res.status_code == 404, f"{method} {path} → {res.status_code} (남의 자원은 404)"
@@ -174,6 +185,7 @@ def test_every_site_open_route_declares_how_it_is_scoped():
 # -- 기관 계정 ---------------------------------------------------------------
 
 def test_site_account_lists_only_its_members(ctx):
+    show_rewards(ctx)
     client = ctx.as_(ctx.ssg_admin)
 
     users = client.get("/api/admin/users").json()
@@ -218,6 +230,7 @@ def test_site_account_own_member_detail_and_foreign_is_404_not_403(ctx):
 
 
 def test_site_account_can_handle_its_own_events_claims_inquiries(ctx):
+    show_rewards(ctx)
     client = ctx.as_(ctx.ssg_admin)
     assert client.patch(
         f"/api/admin/safety-events/{ctx.events['ssg1'].id}", json={"status": "resolved"}
@@ -233,6 +246,7 @@ def test_site_account_can_handle_its_own_events_claims_inquiries(ctx):
 def test_scope_endpoint_per_kind(ctx):
     assert ctx.as_(ctx.ssg_admin).get("/api/admin/scope").json() == {
         "kind": "site", "site": {"code": "ssg", "name": "신세계병원"}, "sites": [],
+        "show_reward_claims": False,
     }
     staff = ctx.as_(ctx.ops).get("/api/admin/scope").json()
     assert staff["kind"] == "staff" and staff["site"] is None

@@ -29,6 +29,7 @@ from app.core.database import get_db
 from app.core.deps import get_current_admin
 from app.models.site import UserSite
 from app.models.user import User
+from app.services.reward_visibility import is_reward_visible
 
 _SITE_CODE_RE = re.compile(r"^[a-z0-9_]+$")
 
@@ -155,7 +156,7 @@ SITE_OPEN: frozenset[tuple[str, str]] = frozenset(
         ("GET", f"{_A}/safety-events"),
         ("GET", f"{_A}/users/{{user_id}}/safety-events"),
         ("PATCH", f"{_A}/safety-events/{{event_id}}"),
-        # 리워드 신청·문의
+        # 리워드 신청(현금 보상 노출 스위치가 켜져 있을 때만 — site_gate)·문의
         ("GET", f"{_A}/reward-claims"),
         ("PATCH", f"{_A}/reward-claims/{{claim_id}}"),
         ("GET", f"{_A}/inquiries"),
@@ -166,6 +167,11 @@ SITE_OPEN: frozenset[tuple[str, str]] = frozenset(
 # 초대코드, 구글시트 바로가기(/links), 기관 관리(/sites), 현금 보상 노출 스위치(/reward-visibility).
 
 
+def shows_reward_claims(db: Session, account: User) -> bool:
+    """이 계정에게 '현금 보상 신청' 화면을 여는가. 기관 계정에게는 보상을 보일 때만 연다."""
+    return kind(account) != "site" or is_reward_visible(db)
+
+
 def site_gate(
     request: Request,
     db: Session = Depends(get_db),
@@ -174,13 +180,16 @@ def site_gate(
     """/api/admin/* 라우터 전체에 거는 문지기. 기관 계정일 때만 일한다.
 
     1) 허용 목록(SITE_OPEN)에 없는 경로 → 403
-    2) 경로에 {user_id} 가 있는데 자기 기관 회원이 아님 → 404
+    2) 현금 보상 노출 스위치가 꺼져 있을 때의 보상 신청 경로 → 403
+    3) 경로에 {user_id} 가 있는데 자기 기관 회원이 아님 → 404
     """
     if kind(admin) != "site":
         return
     route = request.scope.get("route")
     path = getattr(route, "path", None)
     if (request.method, path) not in SITE_OPEN:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Not available for site accounts")
+    if path.startswith(f"{_A}/reward-claims") and not shows_reward_claims(db, admin):
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Not available for site accounts")
     raw_user_id = request.path_params.get("user_id")
     if raw_user_id is not None:

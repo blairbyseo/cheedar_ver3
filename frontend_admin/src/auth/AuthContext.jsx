@@ -4,7 +4,7 @@
  * "로그인 됨" 만으로는 부족하고 반드시 is_admin === true 여야 한다.
  * 일반 회원이 같은 아이디로 로그인하면 곧바로 로그아웃시키고 막는다.
  *
- * scope 는 관리자 계정의 종류다: { kind: "site" | "staff" | "super", site, sites }.
+ * scope 는 관리자 계정의 종류다: { kind: "site" | "staff" | "super", site, sites, showRewardClaims }.
  * 화면은 이것으로 메뉴를 가르지만 그것은 편의일 뿐이고, 실제 차단은 서버가 한다.
  */
 import { createContext, useContext, useEffect, useState } from "react";
@@ -18,9 +18,15 @@ const AuthContext = createContext(null);
 async function loadScope() {
   try {
     const s = await api.scope();
-    return { kind: s.kind, site: s.site || null, sites: s.sites || [] };
+    return {
+      kind: s.kind,
+      site: s.site || null,
+      sites: s.sites || [],
+      // 기관 계정은 현금 보상이 켜져 있다고 서버가 알려 줄 때만 '현금 보상 신청'을 본다.
+      showRewardClaims: s.kind !== "site" || s.show_reward_claims === true,
+    };
   } catch {
-    return { kind: "staff", site: null, sites: [] };
+    return { kind: "staff", site: null, sites: [], showRewardClaims: false };
   }
 }
 

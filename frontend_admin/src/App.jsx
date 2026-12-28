@@ -34,11 +34,13 @@ function AdminLayout({ children, includeBar }) {
 // 관리자가 아니면 로그인 페이지로 보낸다.
 // only: 이 화면을 볼 수 있는 계정 종류. 아니면 대시보드로 돌려보낸다
 // (화면 편의일 뿐 — 실제 차단은 서버가 한다).
-function RequireAdmin({ children, only, includeBar = false }) {
+// rewards: 기관 계정은 현금 보상이 켜져 있을 때만 볼 수 있는 화면.
+function RequireAdmin({ children, only, rewards = false, includeBar = false }) {
   const { admin, scope, loading } = useAuth();
   if (loading) return <div className="page-loading">불러오는 중…</div>;
   if (!admin) return <Navigate to="/login" replace />;
   if (only && !only.includes(scope?.kind)) return <Navigate to="/" replace />;
+  if (rewards && !scope?.showRewardClaims) return <Navigate to="/" replace />;
   return <AdminLayout includeBar={includeBar}>{children}</AdminLayout>;
 }
 
@@ -81,7 +83,7 @@ export default function App() {
       <Route
         path="/rewards"
         element={
-          <RequireAdmin includeBar>
+          <RequireAdmin includeBar rewards>
             <RewardClaims />
           </RequireAdmin>
         }

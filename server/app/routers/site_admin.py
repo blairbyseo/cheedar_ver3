@@ -11,7 +11,13 @@ from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.deps import get_current_admin
-from app.core.scope import kind, normalize_site_code, require_super, site_gate
+from app.core.scope import (
+    kind,
+    normalize_site_code,
+    require_super,
+    shows_reward_claims,
+    site_gate,
+)
 from app.models.invite_code import InviteCode
 from app.models.site import Site, UserSite
 from app.models.user import User
@@ -45,10 +51,16 @@ def my_scope(
     k = kind(admin)
     if k == "site":
         site = db.get(Site, admin.admin_site_code)
-        return AdminScopeOut(kind=k, site=AdminSiteBrief(code=site.code, name=site.name))
+        return AdminScopeOut(
+            kind=k,
+            site=AdminSiteBrief(code=site.code, name=site.name),
+            show_reward_claims=shows_reward_claims(db, admin),
+        )
     sites = db.execute(select(Site).order_by(Site.created_at, Site.code)).scalars()
     return AdminScopeOut(
-        kind=k, sites=[AdminSiteBrief(code=s.code, name=s.name) for s in sites]
+        kind=k,
+        sites=[AdminSiteBrief(code=s.code, name=s.name) for s in sites],
+        show_reward_claims=True,
     )
 
 

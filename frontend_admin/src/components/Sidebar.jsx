@@ -19,11 +19,12 @@ import { api } from "../api/api";
 import { useAuth } from "../auth/AuthContext";
 
 const NAV = [
+  // rewards: 기관 계정에게는 현금 보상이 켜져 있을 때만 보인다 (AuthContext 의 showRewardClaims).
   { to: "/", label: "대시보드", icon: LayoutDashboard, end: true },
   { to: "/users", label: "회원 관리", icon: Users, end: false },
   { to: "/health", label: "건강 데이터", icon: Activity, end: false },
   { to: "/safety", label: "위험 신호", icon: AlertTriangle, end: false },
-  { to: "/rewards", label: "현금 보상 신청", icon: Wallet, end: false },
+  { to: "/rewards", label: "현금 보상 신청", icon: Wallet, end: false, rewards: true },
   { to: "/inquiries", label: "문의하기", icon: MessageSquare, end: false },
   // only: 이 메뉴를 볼 수 있는 계정 종류. 없으면 모두. (서버도 같은 규칙으로 막는다)
   { to: "/invite-codes", label: "초대코드", icon: Ticket, end: false, only: ["staff", "super"] },
@@ -53,7 +54,9 @@ export default function Sidebar() {
       </div>
 
       <nav className="sidebar-nav">
-        {NAV.filter((n) => !n.only || n.only.includes(kind)).map(({ to, label, icon: Icon, end }) => (
+        {NAV.filter(
+          (n) => (!n.only || n.only.includes(kind)) && (!n.rewards || scope?.showRewardClaims)
+        ).map(({ to, label, icon: Icon, end }) => (
           <NavLink
             key={to}
             to={to}

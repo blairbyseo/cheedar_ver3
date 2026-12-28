@@ -104,6 +104,32 @@ def test_only_super_can_read_or_change(ctx, achiever):  # noqa: F811
     assert ctx.s.scalar(select(RewardVisibilityChange)) is None
 
 
+def test_site_accounts_see_claims_only_while_on(ctx):  # noqa: F811
+    claims = "/api/admin/reward-claims"
+    own = f"{claims}/{ctx.claims['ssg1'].id}"
+
+    def check(open_):
+        site = ctx.as_(ctx.ssg_admin)
+        assert site.get("/api/admin/scope").json()["show_reward_claims"] is open_
+        assert site.get(claims).status_code == (200 if open_ else 403)
+        if not open_:
+            assert site.patch(own, json={"status": "paid"}).status_code == 403
+            assert ctx.s.get(RewardClaim, ctx.claims["ssg1"].id).status == RewardClaimStatus.PENDING
+        for account in (ctx.ops, ctx.boss):  # 운영팀·슈퍼는 언제나 그대로
+            client = ctx.as_(account)
+            assert client.get("/api/admin/scope").json()["show_reward_claims"] is True
+            assert client.get(claims).status_code == 200
+
+    check(False)
+    _set(ctx, True)
+    check(True)
+    _set(ctx, False)
+    check(False)
+    _set(ctx, True)
+    RewardVisibilityChange.__table__.drop(ctx.s.get_bind())  # 읽기 실패
+    check(False)
+
+
 def test_history_records_who_and_what(ctx):  # noqa: F811
     assert ctx.as_(ctx.boss).get(SWITCH).json() == {"enabled": False, "history": []}
     _set(ctx, False)  # 이미 꺼짐 — 이력에 남기지 않는다

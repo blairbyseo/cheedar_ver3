@@ -400,6 +400,8 @@ class AdminScopeOut(BaseModel):
     site: AdminSiteBrief | None = None
     # 운영팀·슈퍼가 "함께 보기"로 고를 수 있는 기관들. 기관 계정에게는 빈 목록.
     sites: list[AdminSiteBrief] = []
+    # '현금 보상 신청' 메뉴를 보일지. 기관 계정은 현금 보상 노출 스위치가 켜져 있을 때만 참.
+    show_reward_claims: bool
 
 
 class AdminSiteItem(BaseModel):
