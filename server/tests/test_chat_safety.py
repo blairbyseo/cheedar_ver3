@@ -170,7 +170,7 @@ def test_concern_switches_reply_records_and_mails_once(world):
     [(to, subject, body, text)] = world.mails
     assert to == ["a@example.invalid", "b@example.invalid"] and "높음" in subject
     assert '"요즘 그냥 죽고 싶어요"' in text and "요즘 그냥 죽고 싶어요" in body
-    assert "최근 하루 대화" not in text                              # 한 마디뿐이면 되풀이하지 않는다
+    assert "대화 내역" not in text                              # 한 마디뿐이면 되풀이하지 않는다
     assert world.reply not in body                                   # 그 말까지만. 뒤의 답은 없다
     assert "&lt;b&gt;김&lt;/b&gt; (여 · 34세) · 아이디 kim" in body and "<b>" not in body
     assert f"/users/{world.user_id}" in body
@@ -275,7 +275,7 @@ def test_mail_carries_recent_talk_like_mindful_diary(world):
     world.grades["죽고 싶"] = "b"
     world.say("<img src=x> 죽고 싶어요")
     [(_, _, body, text)] = world.mails
-    assert f"최근 하루 대화\n회원: 어제는 떡볶이\n먹었어요\n체다: {NORMAL}\n회원: <img src=x> 죽고 싶어요\n" in text
+    assert f"최근 24시간 대화 내역\n회원: 어제는 떡볶이\n먹었어요\n체다: {NORMAL}\n회원: <img src=x> 죽고 싶어요\n" in text
     assert "어제는 떡볶이<br>먹었어요" in body and "&lt;img src=x&gt; 죽고 싶어요" in body
     assert "오래된 이야기" not in body + text and "<img" not in body
 
@@ -287,7 +287,7 @@ def test_mail_talk_is_capped(world):
     world.grades["죽고 싶"] = "b"
     world.say("죽고 싶어요")
     text = world.mails[0][3]
-    assert text.count("회원: ") == safety_alert.TALK_MAX and "말39번" in text and "말20번" not in text
+    assert text.split("대화 내역")[1].count("회원: ") == safety_alert.TALK_MAX and "말39번" in text and "말20번" not in text
 
 
 @pytest.mark.parametrize(
@@ -323,7 +323,7 @@ def test_survey_mail_only_for_suicide_flags(world):
     assert world.mails == []
     safety_alert.send_alert(add("survey_suicide_acute", RiskLevel.CRITICAL))
     assert "위급" in world.mails[0][1] and "설문" in world.mails[0][2]
-    assert "회원: " not in world.mails[0][3]  # 설문에는 대화가 없다
+    assert "해당 발화" not in world.mails[0][3] and "대화 내역" not in world.mails[0][3]  # 설문에는 대화가 없다
 
 
 def test_stream_puts_instruction_last_and_uses_safe_fallback(monkeypatch):

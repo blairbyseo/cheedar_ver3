@@ -26,16 +26,17 @@ logger = logging.getLogger(__name__)
 
 # 메일을 보내는 신호. 섭식·정신증 등 다른 설문 신호는 지금처럼 관리자 화면에만 뜬다.
 ALERT_LABELS = {
-    "chat_suicide_urgent": "대화에서 자살 방법·계획·시도를 말했습니다",
-    "chat_suicide_concern": "대화에서 죽고 싶다는 표현이 나왔습니다",
-    "survey_suicide_acute": "설문에서 지금도 자살 생각이 있다고 답했습니다",
-    "survey_suicide_screen": "설문의 자살 관련 문항에 '예'라고 답했습니다",
+    "chat_suicide_urgent": "대화 — 자살 방법·계획·시도 언급",
+    "chat_suicide_concern": "대화 — 자살 사고 표현",
+    "survey_suicide_acute": "설문 — 현재 자살 사고 있음으로 응답",
+    "survey_suicide_screen": "설문 — 자살 선별 문항 양성",
 }
 TALK_WINDOW, TALK_MAX = timedelta(hours=24), 20
 _GENDERS = {"male": "남", "female": "여"}  # 설문 A-2
 _LEVEL_LABELS = {RiskLevel.CRITICAL: "위급", RiskLevel.HIGH: "높음"}
 _LEVEL_COLORS = {RiskLevel.CRITICAL: "#b3261e", RiskLevel.HIGH: "#b45309"}
-_NOTICE = "자동으로 판정한 결과라 실제와 다를 수 있습니다."
+_TITLE = "자살 위험 신호 감지"
+_NOTICE = "자동 판정에 따라 발송된 메일입니다. 실제 위험 여부는 담당자의 확인이 필요합니다."
 
 
 def _identity(db: Session, user: User) -> str:
@@ -64,7 +65,7 @@ def _talk(db: Session, message_id: int) -> list[tuple[str, str]]:
     return [("회원" if m.role == ChatRole.user else "체다", m.text) for m in reversed(rows)]
 
 
-def _render(level: str, color: str, title: str, lines: list[str], talk: list[tuple[str, str]], url: str) -> tuple[str, str]:
+def _render(level: str, color: str, rows: list[tuple[str, str]], talk: list[tuple[str, str]], url: str) -> tuple[str, str]:
     """(HTML, 일반 글). 메일 앱은 <style> 을 버리는 곳이 많아 모양을 태그마다 적는다."""
     e = lambda v: html.escape(v).replace("\n", "<br>")  # noqa: E731
     quote = talk[-1][1] if talk else ""
@@ -73,22 +74,29 @@ def _render(level: str, color: str, title: str, lines: list[str], talk: list[tup
         "font-family:-apple-system,'Apple SD Gothic Neo','Malgun Gothic',sans-serif;font-size:15px\">",
         f'<div style="display:inline-block;background:{color};color:#fff;font-size:13px;font-weight:700;'
         f'border-radius:4px;padding:2px 10px">{e(level)}</div>',
-        f'<div style="font-size:20px;font-weight:700;line-height:1.4;margin:10px 0 6px">{e(title)}</div>',
-        f'<div style="color:#666;font-size:14px">{"<br>".join(e(v) for v in lines)}</div>',
+        f'<div style="font-size:20px;font-weight:700;line-height:1.4;margin:10px 0 12px">{_TITLE}</div>',
+        '<table style="border-collapse:collapse;font-size:14px;line-height:1.6">',
+        *(
+            f'<tr><td style="color:#888;padding:2px 20px 2px 0;vertical-align:top;white-space:nowrap">{k}</td>'
+            f'<td style="padding:2px 0">{e(v)}</td></tr>'
+            for k, v in rows
+        ),
+        "</table>",
     ]
     if quote:
         parts.append(
-            f'<div style="border-left:4px solid {color};background:#f7f5f0;padding:12px 16px;margin:18px 0;'
+            '<div style="color:#888;font-size:13px;margin-top:18px">해당 발화</div>'
+            f'<div style="border-left:4px solid {color};background:#f7f5f0;padding:12px 16px;margin:6px 0 18px;'
             f'font-size:16px">{e(quote)}</div>'
         )
     parts.append(
         f'<div style="margin:20px 0"><a href="{url}" style="display:inline-block;background:#222;color:#fff;'
-        'text-decoration:none;font-weight:700;border-radius:6px;padding:10px 18px">관리자 화면에서 보기</a></div>'
+        'text-decoration:none;font-weight:700;border-radius:6px;padding:10px 18px">관리자 화면에서 확인</a></div>'
     )
     if len(talk) > 1:
         parts.append(
             '<div style="border-top:1px solid #e3e0d8;padding-top:16px;margin-top:24px;font-weight:700">'
-            "최근 하루 대화</div>"
+            "최근 24시간 대화 내역</div>"
         )
         for who, said in talk:
             parts.append(
@@ -97,12 +105,12 @@ def _render(level: str, color: str, title: str, lines: list[str], talk: list[tup
             )
     parts.append(f'<div style="color:#888;font-size:13px;margin-top:28px">{_NOTICE}</div></div>')
 
-    text = [f"[{level}] {title}", *lines, ""]
+    text = [f"[{level}] {_TITLE}", *(f"{k}: {v}" for k, v in rows), ""]
     if quote:
-        text += [f'"{quote}"', ""]
-    text += [f"관리자 화면에서 보기: {url}", ""]
+        text += [f'해당 발화: "{quote}"', ""]
+    text += [f"관리자 화면에서 확인: {url}", ""]
     if len(talk) > 1:
-        text += ["최근 하루 대화", *(f"{who}: {said}" for who, said in talk), ""]
+        text += ["최근 24시간 대화 내역", *(f"{who}: {said}" for who, said in talk), ""]
     return "".join(parts), "\n".join([*text, _NOTICE, ""])
 
 
@@ -125,12 +133,14 @@ def send_alert(event_id: int) -> None:
             if when.tzinfo is None:
                 when = when.replace(tzinfo=timezone.utc)
             when_text = when.astimezone(KST).strftime("%Y-%m-%d %H:%M")
-            lines = [_identity(db, user), when_text + (f" · {site.name}" if site else "")]
+            rows = [("구분", ALERT_LABELS[event.detected_category]), ("회원", _identity(db, user))]
+            if site:
+                rows.append(("기관", site.name))
+            rows.append(("일시", when_text))
             body, text = _render(
                 level,
                 _LEVEL_COLORS.get(event.risk_level, "#666"),
-                ALERT_LABELS[event.detected_category],
-                lines,
+                rows,
                 _talk(db, event.message_id) if event.message_id else [],
                 f"{settings.admin_url}/users/{user.id}",
             )
