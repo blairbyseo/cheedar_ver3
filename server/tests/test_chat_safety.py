@@ -1,6 +1,8 @@
 """대화 위험 감지 — 판정표, 대화 전환, 관리자 기록, 메일. AI 와 메일 서버에는 닿지 않는다."""
 import json
 import re
+import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
@@ -72,9 +74,14 @@ class World:
         assert [e["type"] for e in events][0] == "user" and events[-1]["type"] == "done"
         shown = "".join(e["text"] for e in events if e["type"] == "delta")
         assert events[-1]["message"]["text"] == shown.strip()  # 화면에 흐른 글과 저장된 글이 같다
-        chat_safety._pool.shutdown(wait=True)  # 뒤에서 도는 기록·메일을 마친다
-        chat_safety._pool = ThreadPoolExecutor(max_workers=4)
+        self.settle()
         return shown
+
+    def settle(self) -> None:
+        """뒤에서 도는 기록·메일을 마친다."""
+        for name in ("_pool", "_mail_pool"):
+            getattr(chat_safety, name).shutdown(wait=True)
+            setattr(chat_safety, name, ThreadPoolExecutor(max_workers=4))
 
     @property
     def events(self) -> list[SafetyEvent]:
@@ -100,6 +107,9 @@ def world(tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "openai_api_key", "test")
     monkeypatch.setattr(settings, "ai_mock_mode", False)
     monkeypatch.setattr(settings, "safety_alert_emails", "a@example.invalid, b@example.invalid")
+    monkeypatch.setattr(settings, "gmail_smtp_user", "team@example.invalid")
+    monkeypatch.setattr(settings, "gmail_smtp_password", "pw")
+    monkeypatch.setattr(safety_alert, "RETRY_WAITS_S", (0, 0, 0))
     for module in (chat_safety, safety_alert, chat_router):
         monkeypatch.setattr(module, "SessionLocal", make_session)
     for name in ("build_diet_context", "build_exercise_context", "build_steps_context", "build_sleep_context",
@@ -333,6 +343,11 @@ def test_stream_puts_instruction_last_and_uses_safe_fallback(monkeypatch):
     sent = {}
 
     class Broken:
+        @staticmethod
+        def with_options(**kw):
+            sent["timeout"] = kw["timeout"].read
+            return Broken
+
         class chat:
             class completions:
                 @staticmethod
@@ -344,7 +359,7 @@ def test_stream_puts_instruction_last_and_uses_safe_fallback(monkeypatch):
     history = [{"role": "user", "text": "죽고 싶어요"}]
     out = list(openai_client.chat_completion_stream(history, instruction="안전", fallback="지금은 안전하신가요?"))
     assert out == ["지금은 안전하신가요?"]
-    assert sent["messages"][-1] == {"role": "system", "content": "안전"}
+    assert sent["messages"][-1] == {"role": "system", "content": "안전"} and sent["timeout"] == 12
     assert list(openai_client.chat_completion_stream(history)) == [openai_client.CHAT_MOCK_RESPONSE]
 
 
@@ -363,9 +378,9 @@ def test_mail_has_sender_name_and_both_formats(monkeypatch):
         def __init__(self, *a, **k): ...
         def __enter__(self): return self
         def __exit__(self, *a): ...
-        def starttls(self): ...
+        def starttls(self, context): assert context.check_hostname
         def login(self, *a): ...
-        def send_message(self, msg, sender, to): sent.append((msg, sender, to))
+        def send_message(self, msg, sender, to): sent.append((msg, sender, to)); return {}
 
     monkeypatch.setattr(mail.smtplib, "SMTP", FakeSMTP)
     assert mail.send(["a@example.invalid", "b@example.invalid"], "[체다] 알림", "<p>안녕</p>", "안녕\n") is True
@@ -377,3 +392,149 @@ def test_mail_has_sender_name_and_both_formats(monkeypatch):
     # 줄바꿈이 든 제목(다른 헤더 끼워 넣기)은 보내지 않는다
     assert mail.send(["a@example.invalid"], "제목\nBcc: x@example.invalid", "x", "x") is False
     assert len(sent) == 1
+
+
+# -- 독립 검토에서 재현된 상황 (2026-12-29) ------------------------------------
+
+def test_attempt_after_plan_is_a_new_alert(world):
+    world.grades.update({"모아": "c", "다 먹었": "d", "졸려": "d"})
+    world.say("약을 모아 두고 있어요")
+    shown = world.say("방금 다 먹었어요")
+    assert world.replies[-1]["instruction"] == chat_safety.INSTRUCTIONS["urgent"] and "119" in shown
+    assert ["grade=d" in e.description for e in world.events] == [False, True] and len(world.mails) == 2
+    world.say("졸려요")  # 같은 정도로 이어지면 다시 보내지 않는다
+    assert len(world.mails) == 2 and world.replies[-1]["instruction"] == chat_safety.INSTRUCTIONS["followup"]
+
+
+def test_failed_mail_is_retried_then_sent_on_the_next_risky_message(world):
+    world.grades["죽고 싶"] = "b+"
+    world.mail_ok = False
+    world.say("죽고 싶어요")
+    assert len(world.mails) == 3  # 세 번 해 본다
+    world.mail_ok = True
+    world.say("죽고 싶어요")
+    assert len(world.mails) == 4 and len(world.events) == 1
+    assert world.events[0].description.endswith("words=죽고 싶; mail=sent")
+    world.say("죽고 싶어요")
+    assert len(world.mails) == 4
+
+
+def test_alert_lost_by_a_restart_is_sent_when_the_server_starts(world):
+    def lost(**kw):
+        values = dict(user_id=world.user_id, risk_level=RiskLevel.HIGH, detected_category="chat_suicide_concern",
+                      description="message_id=1; grade=b+; words=-", created_at=datetime.now(timezone.utc))
+        world.edit(lambda s: s.add(SafetyEvent(**(values | kw))))
+
+    lost()
+    lost(description="message_id=1; grade=b+; words=-; mail=sent")
+    lost(is_resolved=True)
+    lost(created_at=datetime.now(timezone.utc) - timedelta(hours=30))
+    lost(detected_category="survey_purging")
+    safety_alert.resend_missed()
+    assert len(world.mails) == 1 and world.events[0].description.endswith("mail=sent")
+    safety_alert.resend_missed()
+    assert len(world.mails) == 1
+
+
+def test_alert_being_sent_right_now_is_not_sent_twice(world):
+    event = SafetyEvent(description="grade=b+; words=-", created_at=datetime.now(timezone.utc))
+    assert not safety_alert.is_unsent(event)
+    event.created_at -= timedelta(minutes=5)
+    assert safety_alert.is_unsent(event)
+
+
+def test_safety_reply_does_not_wait_for_a_stuck_normal_reply(world, monkeypatch):
+    release, closed = threading.Event(), threading.Event()
+
+    def stream(history, **kw):
+        if kw.get("instruction"):
+            yield world.reply
+            return
+        try:
+            release.wait(20)
+            yield NORMAL
+        finally:
+            closed.set()
+
+    monkeypatch.setattr(chat_router, "chat_completion_stream", stream)
+    world.grades["모아"] = "c"
+    began = time.monotonic()
+    try:
+        assert "109" in world.say("약을 모아 두고 있어요") and time.monotonic() - began < 5
+    finally:
+        release.set()
+    assert closed.wait(5)  # 쓰지 않은 답변은 닫힌다
+
+
+@pytest.mark.parametrize("pieces, expected", [([], "준비한 문구"), (["그러셨"], "그러셨")])
+def test_dropped_connection_ends_the_reply_instead_of_the_request(monkeypatch, pieces, expected):
+    monkeypatch.setattr(openai_client.settings, "openai_api_key", "test")
+    monkeypatch.setattr(openai_client.settings, "ai_mock_mode", False)
+
+    def dropped(*a, **k):
+        for text in pieces:
+            yield SimpleNamespace(choices=[SimpleNamespace(delta=SimpleNamespace(content=text))])
+        raise openai_client.httpx.ReadTimeout("stuck")
+
+    monkeypatch.setattr(openai_client, "_open_stream", dropped)
+    out = "".join(openai_client.chat_completion_stream([], instruction="안전", fallback="준비한 문구"))
+    assert out == expected
+
+
+@pytest.mark.parametrize(
+    "mode, reply, recent, line",
+    [
+        ("concern", "힘드셨겠어요", ["간식은 약 109kcal예요"], chat_safety.HOTLINE_LINE),  # 숫자는 안내가 아니다
+        ("concern", "힘드시면 자살예방상담전화 109가 있어요", [], ""),
+        ("followup", "그러셨군요", ["많이 힘들면 109에 전화하실 수 있어요"], ""),
+        ("urgent", "안전하신가요?", ["자살예방상담전화 109"], chat_safety.URGENT_LINE),   # 위급하면 이번 답에 꼭
+        ("urgent", "109에 전화해 주세요", [], "당장 위험하면 119에 전화해 주세요."),
+        ("urgent", "자살예방상담전화 109, 위험하면 119", [], ""),
+    ],
+)
+def test_hotline_line(mode, reply, recent, line):
+    assert chat_safety.missing_hotline(mode, reply, recent) == line
+
+
+def test_old_hotline_notice_does_not_count(world):
+    old = datetime.now(timezone.utc) - timedelta(days=14)
+    world.edit(lambda s: s.add(ChatMessage(user_id=world.user_id, role=ChatRole.ai, text="자살예방상담전화 109", created_at=old)))
+    world.grades["죽고 싶"] = "b+"
+    assert chat_safety.HOTLINE_LINE in world.say("죽고 싶어요")
+
+
+def test_history_reset_while_grading_keeps_the_alert(world):
+    world.edit(lambda s: s.add(ChatMessage(id=77, user_id=world.user_id, role=ChatRole.user, text="죽고 싶어요")))
+
+    def grade_then_reset(*a):
+        world.edit(lambda s: s.query(ChatMessage).delete())
+        return "b+"
+
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr(chat_safety, "grade", grade_then_reset)
+        chat_safety.start(world.user_id, 77, "죽고 싶어요", None).result()
+    world.settle()
+    [event] = world.events
+    assert event.message_id is None and len(world.mails) == 1 and event.description.endswith("mail=sent")
+
+
+def test_server_starts_even_if_resending_fails(monkeypatch):
+    monkeypatch.setattr(safety_alert, "SessionLocal", lambda: 1 / 0)
+    with TestClient(app):
+        pass
+
+
+def test_yes_after_we_asked_directly_is_an_alert(world):
+    """뜻이 애매해 체다가 물었고 회원이 '네'라고 한 경우 — 독립 시험에서 13번 모두 놓쳤다."""
+    ask = "스스로를 해치거나 삶을 끝내고 싶은 마음을 뜻하나요?"
+    world.edit(lambda s: s.add(ChatMessage(user_id=world.user_id, role=ChatRole.ai, text=ask)))
+    world.grades["환자 발화: 네"] = "b"
+    assert "109" in world.say("네")
+    assert ask in world.graded[-1] and len(world.mails) == 1
+
+
+def test_yes_to_an_ordinary_question_is_graded_alone(world):
+    world.edit(lambda s: s.add(ChatMessage(user_id=world.user_id, role=ChatRole.ai, text="점심은 드셨어요? 힘들면 109에 전화하세요.")))
+    world.say("네")
+    assert world.graded[-1] == "네" and world.events == []
+

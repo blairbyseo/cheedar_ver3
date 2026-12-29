@@ -1,4 +1,3 @@
-import itertools
 import json
 
 from fastapi import APIRouter, Depends, Query, status
@@ -58,6 +57,14 @@ def _exercise_with_health(db: Session, user: User) -> str:
     return "\n\n".join(c for c in (exercise, steps, sleep) if c)
 
 
+def _resume(first, rest):
+    """미리 받아 둔 첫 조각에 나머지를 잇는다."""
+    delta = first.result()
+    if delta is not None:
+        yield delta
+        yield from rest
+
+
 @router.get("/messages", response_model=list[ChatMessageOut])
 def list_messages(
     limit: int = Query(default=50, ge=1, le=200),
@@ -105,10 +112,13 @@ def send_message(
     recent = list(db.execute(history_stmt).scalars())
     recent.reverse()
     history = [{"role": m.role.value, "text": m.text} for m in recent]
+    recent_ai = [m.text for m in recent if m.role == ChatRole.ai and chat_safety.is_recent(m.created_at)]
 
     # 자살·자해 위험 감지. 답변 생성과 동시에 돌도록 여기서 먼저 시작한다.
     followup = chat_safety.current_followup(db, current_user.id, user_msg.id)
-    safety = chat_safety.start(current_user.id, user_msg.id, payload.text, followup)
+    safety = chat_safety.start(
+        current_user.id, user_msg.id, payload.text, followup, recent_ai[-1] if recent_ai else ""
+    )
 
     # 환자의 오늘 식단·운동 + 최근 7일 평균을 스냅샷으로 만들어 system 메시지에
     # 끼울 준비. 요청 스코프의 db 세션이 살아있는 동안 미리 string 으로
@@ -137,26 +147,28 @@ def send_message(
         }
     )
 
+    def _normal_reply():
+        return chat_completion_stream(
+            history,
+            diet_context=diet_context,
+            exercise_context=exercise_context,
+            survey_context=survey_context,
+            emotion_context=emotion_context,
+        )
+
     def _pick_reply():
         """(안전 대화 방식 또는 None, 답변 조각들). 채점이 끝나기 전에는 한 글자도 내보내지 않는다."""
-        normal = None
-        first: list[str] = []
-        if followup is None:
+        normal = first = None
+        if followup is None and not chat_safety.find_words(payload.text):
             # 대부분은 보통 대화다 — 채점을 기다리는 동안 답변을 미리 만들기 시작한다
-            normal = chat_completion_stream(
-                history,
-                diet_context=diet_context,
-                exercise_context=exercise_context,
-                survey_context=survey_context,
-                emotion_context=emotion_context,
-            )
-            first = list(itertools.islice(normal, 1))
+            normal = _normal_reply()
+            first = chat_safety.prefetch(normal)
         result = chat_safety.wait(safety, payload.text, followup)
         mode = chat_safety.reply_mode(result, followup)
         if mode is None:
-            return None, itertools.chain(first, normal)
-        if normal is not None:
-            normal.close()
+            return None, _normal_reply() if normal is None else _resume(first, normal)
+        if first is not None:
+            first.add_done_callback(lambda _: normal.close())  # 쓰지 않을 답변. 받는 중이면 끝난 뒤 닫는다
         # 처음 받아 줄 때는 식단·운동 자료를 주지 않는다. 이어지는 대화에서는 식단을 물을 수 있어 다시 준다
         # (설문 지시도 — 섭식 위험이 있는 사람에게 하면 안 되는 말이 들어 있다).
         data = mode == "followup"
@@ -178,7 +190,7 @@ def send_message(
             chunks.append(delta)
             yield _ndjson({"type": "delta", "text": delta})
         if mode:
-            line = chat_safety.missing_hotline(mode, "".join(chunks), history[:-1])
+            line = chat_safety.missing_hotline(mode, "".join(chunks), recent_ai)
             if line:
                 delta = f"\n\n{line}" if chunks else line
                 chunks.append(delta)

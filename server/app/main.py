@@ -1,3 +1,5 @@
+import threading
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI
@@ -22,10 +24,19 @@ from app.routers import rewards as rewards_router
 from app.routers import sheet_sync as sheet_sync_router
 from app.routers import survey as survey_router
 from app.routers import telemetry as telemetry_router
+from app.services.safety_alert import resend_missed
 
 settings = get_settings()
 
-app = FastAPI(title="Cheddar API", version="0.1.0")
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    # 재시작 때문에 못 나간 위험 신호 알림을 뒤에서 다시 보낸다. 서버가 뜨는 것은 기다리지 않는다
+    threading.Thread(target=resend_missed, name="safety-resend", daemon=True).start()
+    yield
+
+
+app = FastAPI(title="Cheddar API", version="0.1.0", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,

@@ -73,7 +73,7 @@ export default function SiteAdmin() {
   function editAlertEmails(site) {
     const next = window.prompt(
       `${site.name} 회원의 위험 신호 알림을 받을 메일 (여러 명이면 쉼표로)\n비우면 기본 수신자에게 갑니다.`,
-      site.alert_emails.join(", ")
+      (site.alert_emails || []).join(", ")
     );
     if (next === null) return;
     run(
@@ -162,7 +162,7 @@ export default function SiteAdmin() {
                 <p className="safety-meta">회원 {s.member_count}명</p>
                 <p className="safety-meta">관리자 계정: {s.admin_accounts.join(", ") || "아직 없음 (서버 터미널에서 만들어요)"}</p>
                 <p className="safety-meta">초대코드: {s.invite_codes.join(", ") || "아직 없음"}</p>
-                <p className="safety-meta">알림 메일: {s.alert_emails.join(", ") || "기본 수신자"}</p>
+                <p className="safety-meta">알림 메일: {(s.alert_emails || []).join(", ") || "기본 수신자"}</p>
               </div>
               <div className="safety-actions">
                 <button className="btn-ghost" onClick={() => rename(s)}>이름 바꾸기</button>

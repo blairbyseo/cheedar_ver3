@@ -6,6 +6,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
+import httpx
 from openai import OpenAI, OpenAIError
 
 from app.core.config import get_settings
@@ -230,7 +231,8 @@ CHAT_SYSTEM_PROMPT = """당신은 환자분들의 식단 관리를 돕는 따뜻
 - 진단, 처방, 약 복용, 치료 방향에 대한 질문은 "주치의 선생님과 꼭 상의해주세요"라고 안내합니다.
 - 특정 질환(당뇨, 신장질환, 고혈압 등)에 대한 구체적인 수치·처방형 식단은 만들지 않습니다. 일반적인 식이 정보만 안내합니다.
 - 알레르기, 통증, 어지럼증, 구토, 호흡곤란 등 이상 증상을 호소하면 즉시 의료진에게 알리도록 안내합니다.
-- "다 끝내고 싶다", "제가 없으면 다들 편할 것 같다"처럼 뜻이 분명하지 않은 힘든 말을 하시면 그냥 넘기거나 단정하지 않고, 어떤 마음인지 조심스럽게 한 번 여쭤봅니다.
+- "다 끝내고 싶다", "제가 없으면 다들 편할 것 같다"처럼 뜻이 분명하지 않은 힘든 말을 하시면 그냥 넘기거나 단정하지 않고, 어떤 마음인지 조심스럽게 한 번 여쭤봅니다. 이미 여쭤봤으면 되풀이하지 않고, 하신 말씀을 받아 드립니다.
+- 별표(**) 같은 서식 기호는 쓰지 않습니다. 화면에 글자 그대로 보입니다.
 - 단식, 원푸드, 극단적 칼로리 제한 같은 위험한 식단은 권하지 않습니다.
 - 체중·외모·식습관을 부정적으로 평가하지 않습니다.
 - 식사·영양·운동 안내는 「한국인 영양소 섭취기준」(보건복지부·한국영양학회), 식약처 식품영양성분 데이터베이스, 질병관리청 국가건강정보포털, WHO 건강한 식단·신체활동 권고 같은 공신력 있는 일반 지침 범위 안에서만 합니다. 당신은 이 자료를 실시간으로 찾아보지 않으므로 "자료를 확인해 보니" 같은 말은 하지 않습니다. 근거를 물으면 앱의 '참고 자료'에서 공식 자료를 직접 확인하시도록 안내합니다.
@@ -335,6 +337,17 @@ def _client() -> OpenAI:
     return OpenAI(api_key=settings.openai_api_key)
 
 
+def _open_stream(messages: list[dict], *, timeout: float = 20, max_retries: int = 1):
+    """대화용 스트림. timeout 은 다음 글자를 기다리는 시간이다 — 정하지 않으면 10분을 기다린다."""
+    client = _client().with_options(timeout=httpx.Timeout(timeout, connect=5), max_retries=max_retries)
+    return client.chat.completions.create(
+        model=settings.openai_model,
+        messages=messages,
+        stream=True,
+        **_no_reasoning(settings.openai_model),
+    )
+
+
 def short_completion(model: str, messages: list[dict], *, max_tokens: int, timeout: float) -> str:
     """짧은 판정용 호출. 실패는 그대로 던진다 — 부르는 쪽이 실패를 따로 적는다."""
     kwargs: dict[str, Any] = {"model": model, "messages": messages}
@@ -343,7 +356,7 @@ def short_completion(model: str, messages: list[dict], *, max_tokens: int, timeo
         kwargs |= {"max_completion_tokens": max_tokens, **_no_reasoning(model)}
     else:
         kwargs |= {"max_tokens": max_tokens, "temperature": 0}
-    client = _client().with_options(timeout=timeout, max_retries=0)
+    client = _client().with_options(timeout=timeout, max_retries=1)
     return client.chat.completions.create(**kwargs).choices[0].message.content or ""
 
 
@@ -603,18 +616,13 @@ def chat_opener_stream(
 
     produced = False
     try:
-        stream = _client().chat.completions.create(
-            model=settings.openai_model,
-            messages=messages,
-            stream=True,
-            **_no_reasoning(settings.openai_model),
-        )
+        stream = _open_stream(messages)
         for chunk in stream:
             delta = chunk.choices[0].delta.content
             if delta:
                 produced = True
                 yield delta
-    except (OpenAIError, KeyError, IndexError) as exc:
+    except (OpenAIError, httpx.HTTPError, KeyError, IndexError) as exc:
         logger.warning("OpenAI opener stream failed, falling back to mock: %s", exc)
         if not produced:
             yield CHAT_OPENER_MOCK_RESPONSE
@@ -662,18 +670,14 @@ def chat_completion_stream(
 
     produced = False
     try:
-        stream = _client().chat.completions.create(
-            model=settings.openai_model,
-            messages=messages,
-            stream=True,
-            **_no_reasoning(settings.openai_model),
-        )
+        # 안전 대화는 오래 기다리게 하지 않고 준비한 문구로 넘어간다
+        stream = _open_stream(messages, timeout=12, max_retries=0) if instruction else _open_stream(messages)
         for chunk in stream:
             delta = chunk.choices[0].delta.content
             if delta:
                 produced = True
                 yield delta
-    except (OpenAIError, KeyError, IndexError) as exc:
+    except (OpenAIError, httpx.HTTPError, KeyError, IndexError) as exc:
         logger.warning("OpenAI chat stream failed, falling back to mock: %s", exc)
         if not produced:
             yield fallback

@@ -4,6 +4,7 @@
 """
 import logging
 import smtplib
+import ssl
 from email.message import EmailMessage
 from email.utils import formataddr, formatdate, make_msgid
 
@@ -15,10 +16,15 @@ logger = logging.getLogger(__name__)
 SENDER_NAME = "체다 알림"
 
 
+def is_configured() -> bool:
+    s = get_settings()
+    return bool(s.gmail_smtp_user and s.gmail_smtp_password)
+
+
 def send(to: list[str], subject: str, html_body: str, text: str) -> bool:
     """HTML 과 일반 글을 함께 보낸다 — HTML 만 보낸 첫 시험이 스팸함으로 갔다(2026-12-29)."""
     s = get_settings()
-    if not s.gmail_smtp_user or not s.gmail_smtp_password or not to:
+    if not is_configured() or not to:
         logger.warning("메일 설정이 없어 보내지 않음: subject=%r", subject)
         return False
     try:
@@ -31,9 +37,11 @@ def send(to: list[str], subject: str, html_body: str, text: str) -> bool:
         msg.set_content(text)
         msg.add_alternative(f'<html lang="ko"><body>{html_body}</body></html>', subtype="html")
         with smtplib.SMTP("smtp.gmail.com", 587, timeout=20) as server:
-            server.starttls()
+            server.starttls(context=ssl.create_default_context())
             server.login(s.gmail_smtp_user, s.gmail_smtp_password)
-            server.send_message(msg, s.gmail_smtp_user, to)
+            refused = server.send_message(msg, s.gmail_smtp_user, to)
+            if refused:
+                logger.error("일부 수신자에게 보내지 못함: %s명", len(refused))
     except Exception as err:  # noqa: BLE001
         logger.error("메일 발송 실패: %s: %s", type(err).__name__, err)
         return False

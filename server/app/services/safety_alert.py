@@ -7,7 +7,9 @@
 """
 import html
 import logging
-from datetime import timedelta, timezone
+import re
+import time
+from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -24,6 +26,10 @@ from app.services.record_dates import KST
 
 logger = logging.getLogger(__name__)
 
+RETRY_WAITS_S = (0, 5, 30)
+# 이만큼 지나도 보낸 표시가 없으면 도중에 서버가 꺼진 것으로 본다(다시 시도하는 시간보다 길게)
+_IN_FLIGHT = timedelta(minutes=3)
+
 # 메일을 보내는 신호. 섭식·정신증 등 다른 설문 신호는 지금처럼 관리자 화면에만 뜬다.
 ALERT_LABELS = {
     "chat_suicide_urgent": "대화 — 자살 방법·계획·시도 언급",
@@ -37,6 +43,40 @@ _LEVEL_LABELS = {RiskLevel.CRITICAL: "위급", RiskLevel.HIGH: "높음"}
 _LEVEL_COLORS = {RiskLevel.CRITICAL: "#b3261e", RiskLevel.HIGH: "#b45309"}
 _TITLE = "자살 위험 신호 감지"
 _NOTICE = "자동 판정에 따라 발송된 메일입니다. 실제 위험 여부는 담당자의 확인이 필요합니다."
+
+
+def _age(event: SafetyEvent) -> timedelta:
+    when = event.created_at
+    return datetime.now(timezone.utc) - (when if when.tzinfo else when.replace(tzinfo=timezone.utc))
+
+
+def is_unsent(event: SafetyEvent) -> bool:
+    """알림 메일이 나가지 않은 신호인지. 지금 보내는 중일 수 있는 것은 아니라고 본다."""
+    mark = event.description or ""
+    if "mail=sent" in mark:
+        return False
+    return "mail=failed" in mark or _age(event) > _IN_FLIGHT
+
+
+def resend_missed() -> None:
+    """서버가 뜰 때 한 번: 최근 24시간에 보내지 못한 알림을 다시 보낸다(발송 도중 재시작·메일 장애)."""
+    s = get_settings()
+    if not mail.is_configured() or not s.safety_alert_recipients:
+        logger.error("위험 신호 알림 메일 설정이 비어 있음 — 관리자 화면에만 남는다")
+    try:
+        with SessionLocal() as db:
+            events = db.scalars(
+                select(SafetyEvent).where(
+                    SafetyEvent.detected_category.in_(ALERT_LABELS),
+                    SafetyEvent.is_resolved.is_(False),
+                    SafetyEvent.created_at >= datetime.now(timezone.utc) - timedelta(hours=24),
+                )
+            ).all()
+            missed = [event.id for event in events if "mail=sent" not in (event.description or "")]
+        for event_id in missed:
+            send_alert(event_id)
+    except Exception:  # noqa: BLE001 — 이것 때문에 서버가 못 뜨면 안 된다
+        logger.exception("보내지 못한 알림을 다시 보내지 못함")
 
 
 def _identity(db: Session, user: User) -> str:
@@ -114,6 +154,14 @@ def _render(level: str, color: str, rows: list[tuple[str, str]], talk: list[tupl
     return "".join(parts), "\n".join([*text, _NOTICE, ""])
 
 
+def _send_with_retry(to: list[str], subject: str, body: str, text: str) -> bool:
+    for wait in RETRY_WAITS_S if mail.is_configured() and to else (0,):
+        time.sleep(wait)
+        if mail.send(to, subject, body, text):
+            return True
+    return False
+
+
 def send_alert(event_id: int) -> None:
     """이벤트 한 건의 메일을 보낸다. 요청이 끝난 뒤 따로 돌므로 DB 세션을 새로 연다."""
     try:
@@ -149,8 +197,14 @@ def send_alert(event_id: int) -> None:
             where = f"[{site.name}] " if site else ""
             # 제목이 같으면 Gmail 이 앞 메일과 묶고 겹치는 대화를 접어 버린다 — 시각을 넣어 따로 뜨게 한다
             subject = f"{where}[체다] 위험 신호 알림 ({level}) {when_text[5:]}"
-            sent = mail.send(to or settings.safety_alert_recipients, subject, body, text)
-            event.description = f"{event.description or ''}; mail={'sent' if sent else 'failed'}"
-            db.commit()
+            to = to or settings.safety_alert_recipients
+        # 보내는 동안(길면 1분 남짓)은 DB 연결을 잡고 있지 않는다
+        sent = _send_with_retry(to, subject, body, text)
+        with SessionLocal() as db:
+            event = db.get(SafetyEvent, event_id)
+            if event is not None:  # 그사이 탈퇴했으면 없다
+                rest = re.sub(r"; mail=\w+", "", event.description or "")
+                event.description = f"{rest}; mail={'sent' if sent else 'failed'}"
+                db.commit()
     except Exception:  # noqa: BLE001
         logger.exception("위험 신호 알림 실패: event_id=%s", event_id)
