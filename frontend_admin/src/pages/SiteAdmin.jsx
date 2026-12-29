@@ -13,6 +13,7 @@ import { api } from "../api/api";
  */
 export default function SiteAdmin() {
   const [sites, setSites] = useState(null);
+  const [noSite, setNoSite] = useState(null);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
@@ -27,6 +28,10 @@ export default function SiteAdmin() {
     api
       .sites()
       .then(setSites)
+      .catch((e) => setError(e.message));
+    api
+      .noSite()
+      .then((s) => setNoSite({ ...s, name: "기관 없는 회원" }))
       .catch((e) => setError(e.message));
   }, []);
 
@@ -70,15 +75,17 @@ export default function SiteAdmin() {
     run(() => api.renameSite(site.code, next.trim()), (s) => `이름을 '${s.name}'(으)로 바꿨어요.`);
   }
 
-  function editAlertEmails(site) {
+  // group: 기관 또는 '기관 없는 회원'(code 없음)
+  function editAlertEmails(group) {
     const next = window.prompt(
-      `${site.name} 회원의 위험 신호 알림을 받을 메일 (여러 명이면 쉼표로)\n비우면 메일이 가지 않고 '위험 신호' 화면에만 남습니다.`,
-      (site.alert_emails || []).join(", ")
+      `${group.name} 위험 신호 알림을 받을 메일 (여러 명이면 쉼표로)\n비우면 메일이 가지 않고 '위험 신호' 화면에만 남습니다.`,
+      (group.alert_emails || []).join(", ")
     );
     if (next === null) return;
+    const emails = next.split(",");
     run(
-      () => api.setSiteAlertEmails(site.code, next.split(",")),
-      (s) => (s.alert_emails.length ? `${s.name} 알림을 ${s.alert_emails.join(", ")}(으)로 보내요.` : `${s.name} 알림 메일을 껐어요. 위험 신호 화면에만 남아요.`)
+      () => (group.code ? api.setSiteAlertEmails(group.code, emails) : api.setNoSiteAlertEmails(emails)),
+      (s) => (s.alert_emails.length ? `${group.name} 알림을 ${s.alert_emails.join(", ")}(으)로 보내요.` : `${group.name} 알림 메일을 껐어요. 위험 신호 화면에만 남아요.`)
     );
   }
 
@@ -143,6 +150,21 @@ export default function SiteAdmin() {
           </button>
         </div>
       </form>
+
+      {noSite && (
+        <div className="safety-list" style={{ marginBottom: 14 }}>
+          <div className="safety-card" style={{ borderLeftColor: "#9ca3af" }}>
+            <div className="safety-main">
+              <p className="safety-user">{noSite.name}</p>
+              <p className="safety-meta">회원 {noSite.member_count}명</p>
+              <p className="safety-meta">알림 메일: {noSite.alert_emails.join(", ") || "아직 없음 (메일이 가지 않아요)"}</p>
+            </div>
+            <div className="safety-actions">
+              <button className="btn-ghost" onClick={() => editAlertEmails(noSite)}>알림 메일</button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {!sites ? (
         <p className="muted">불러오는 중…</p>

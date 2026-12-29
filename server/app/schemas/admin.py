@@ -419,6 +419,17 @@ class AdminSiteCreateRequest(BaseModel):
     name: str
 
 
+class AdminNoSiteOut(BaseModel):
+    """기관 없는 회원 — 기관 관리 화면의 첫 줄."""
+
+    member_count: int
+    alert_emails: list[str]
+
+
+class AdminAlertEmailsRequest(BaseModel):
+    alert_emails: list[str]
+
+
 class AdminSiteUpdateRequest(BaseModel):
     """보내지 않은 칸은 그대로 둔다."""
 

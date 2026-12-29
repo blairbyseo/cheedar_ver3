@@ -2,8 +2,9 @@
 
 담는 내용은 마음일기 위기 알림과 같다(2026-12-29 유빈): 누구인지(성별·나이), 정도, 그때까지의 대화.
 체다에는 실명 칸이 없어 닉네임과 아이디를 쓴다. 대화가 세션으로 나뉘지 않아 최근 하루, 최대 20개만 싣는다.
-받는 사람은 회원의 기관에 적어 둔 주소뿐이다(기본 수신자 없음, 2026-12-29 유빈).
-기관이 없거나 적어 둔 주소가 없으면 메일 없이 관리자 화면에만 남는다(mail=none).
+받는 사람은 관리자 '기관 관리' 화면에 적어 둔 주소다. 기관 회원은 그 기관의 것, 기관 없는 회원은 '기관 없는 회원' 줄의 것.
+주소를 적지 않은 기관의 알림이 다른 곳으로 넘어가지 않는다(기본 수신자 없음, 2026-12-29 유빈).
+적어 둔 주소가 없으면 메일 없이 관리자 화면에만 남는다(mail=none).
 보낸 결과는 이벤트 description 끝에 mail=sent|failed|none 으로 남겨 관리자 화면에서 보이게 한다.
 """
 import html
@@ -17,6 +18,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.core.database import SessionLocal
+from app.models.app_setting import NO_SITE_ALERT_EMAILS, AppSetting
 from app.models.chat import ChatMessage, ChatRole
 from app.models.safety import RiskLevel, SafetyEvent
 from app.models.site import Site, UserSite
@@ -192,7 +194,9 @@ def send_alert(event_id: int) -> None:
                 _talk(db, event.message_id) if event.message_id else [],
                 f"{settings.admin_url}/users/{user.id}",
             )
-            to = [e for e in site.alert_emails.split(",") if e] if site else []
+            no_site = None if site else db.get(AppSetting, NO_SITE_ALERT_EMAILS)
+            saved = site.alert_emails if site else no_site.value if no_site else ""
+            to = [e for e in saved.split(",") if e]
             where = f"[{site.name}] " if site else ""
             # 제목이 같으면 Gmail 이 앞 메일과 묶고 겹치는 대화를 접어 버린다 — 시각을 넣어 따로 뜨게 한다
             subject = f"{where}[체다] 위험 신호 알림 ({level}) {when_text[5:]}"

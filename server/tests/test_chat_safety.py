@@ -16,6 +16,7 @@ from app.core.config import get_settings
 from app.core.database import Base, get_db
 from app.core.deps import get_ai_consented_user, get_current_user
 from app.main import app
+from app.models.app_setting import NO_SITE_ALERT_EMAILS, AppSetting
 from app.models.chat import ChatMessage, ChatRole
 from app.models.safety import RiskLevel, SafetyEvent
 from app.models.site import Site, UserSite
@@ -318,21 +319,26 @@ def test_alert_goes_only_to_the_members_site(world):
 
 @pytest.mark.parametrize("no_site", [True, False])
 def test_no_recipient_means_no_mail_but_the_signal_stays(world, no_site):
-    """기관이 없거나 기관에 적어 둔 메일이 없는 회원 — 기본 수신자는 없다."""
-    def clear(s):
-        if no_site:
-            s.delete(s.get(UserSite, world.user_id))
-        else:
-            s.get(Site, "team").alert_emails = ""
+    """적어 둔 메일이 없으면 보내지 않고, 다른 쪽에 적은 주소로 넘어가지도 않는다."""
+    def set_mails(site, none):
+        def change(s):
+            if no_site and (row := s.get(UserSite, world.user_id)):
+                s.delete(row)
+            s.get(Site, "team").alert_emails = site
+            s.merge(AppSetting(key=NO_SITE_ALERT_EMAILS, value=none))
+        world.edit(change)
 
-    world.edit(clear)
+    set_mails(site="team@h.invalid" if no_site else "", none="" if no_site else "nosite@h.invalid")
     world.grades["죽고 싶"] = "b"
     assert "109" in world.say("죽고 싶어요")
     assert world.mails == [] and world.events[0].description.endswith("mail=none")
-    if not no_site:  # 나중에 주소를 적으면 다음 위험한 말부터 간다
-        world.edit(lambda s: setattr(s.get(Site, "team"), "alert_emails", "a@example.invalid"))
-        world.say("죽고 싶어요")
-        assert len(world.mails) == 1 and world.events[0].description.endswith("mail=sent")
+    # 나중에 주소를 적으면 다음 위험한 말부터 간다
+    set_mails(site="team@h.invalid", none="nosite@h.invalid")
+    world.say("죽고 싶어요")
+    [(sent_to, subject, _, _)] = world.mails
+    assert sent_to == ["nosite@h.invalid" if no_site else "team@h.invalid"]
+    assert subject.startswith("[체다]" if no_site else "[연구팀] [체다]")
+    assert world.events[0].description.endswith("mail=sent")
 
 
 def test_survey_mail_only_for_suicide_flags(world):

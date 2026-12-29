@@ -14,15 +14,19 @@ from app.core.database import get_db
 from app.core.deps import get_current_admin
 from app.core.scope import (
     kind,
+    no_site_clause,
     normalize_site_code,
     require_super,
     shows_reward_claims,
     site_gate,
 )
+from app.models.app_setting import NO_SITE_ALERT_EMAILS, AppSetting
 from app.models.invite_code import InviteCode
 from app.models.site import Site, UserSite
 from app.models.user import User
 from app.schemas.admin import (
+    AdminAlertEmailsRequest,
+    AdminNoSiteOut,
     AdminScopeOut,
     AdminSiteBrief,
     AdminSiteCreateRequest,
@@ -109,6 +113,33 @@ def _site_item(db: Session, site: Site) -> AdminSiteItem:
 def list_sites(db: Session = Depends(get_db)) -> list[AdminSiteItem]:
     sites = db.execute(select(Site).order_by(Site.created_at, Site.code)).scalars().all()
     return [_site_item(db, s) for s in sites]
+
+
+def _no_site(db: Session) -> AdminNoSiteOut:
+    count = db.scalar(
+        select(func.count()).select_from(User).where(User.deleted_at.is_(None), no_site_clause())
+    ) or 0
+    saved = db.get(AppSetting, NO_SITE_ALERT_EMAILS)
+    return AdminNoSiteOut(member_count=count, alert_emails=[e for e in (saved.value if saved else "").split(",") if e])
+
+
+@router.get("/no-site", response_model=AdminNoSiteOut, dependencies=[Depends(require_super)])
+def no_site(db: Session = Depends(get_db)) -> AdminNoSiteOut:
+    return _no_site(db)
+
+
+@router.put("/no-site/alert-emails", response_model=AdminNoSiteOut)
+def set_no_site_alert_emails(
+    body: AdminAlertEmailsRequest,
+    db: Session = Depends(get_db),
+    admin: User = Depends(require_super),
+) -> AdminNoSiteOut:
+    """기관 없는 회원의 위험 신호 알림을 받을 메일. 기관 회원의 알림은 여기로 오지 않는다."""
+    emails = _clean_emails(body.alert_emails)
+    db.merge(AppSetting(key=NO_SITE_ALERT_EMAILS, value=",".join(emails)))
+    db.commit()
+    audit.info("no_site.alert_emails count=%s by=%s", len(emails), admin.user_id)
+    return _no_site(db)
 
 
 @router.post(

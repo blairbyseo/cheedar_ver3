@@ -1,3 +1,4 @@
+from app.models.app_setting import AppSetting
 from app.models.chat import ChatMessage, ChatRole
 from app.models.daily_sleep import DailySleep
 from app.models.daily_steps import DailySteps
@@ -28,6 +29,7 @@ from app.models.user import User
 from app.models.weekly_feedback import WeeklyFeedback
 
 __all__ = [
+    "AppSetting",
     "User",
     "WeeklyFeedback",
     "MotivationCheck",

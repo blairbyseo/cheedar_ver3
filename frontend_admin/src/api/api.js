@@ -201,6 +201,10 @@ export const api = {
     request("/admin/sites", { method: "POST", body: JSON.stringify({ code, name }) }),
   renameSite: (code, name) =>
     request(`/admin/sites/${code}`, { method: "PATCH", body: JSON.stringify({ name }) }),
+  // 기관 없는 회원: { member_count, alert_emails }
+  noSite: () => request("/admin/no-site"),
+  setNoSiteAlertEmails: (emails) =>
+    request("/admin/no-site/alert-emails", { method: "PUT", body: JSON.stringify({ alert_emails: emails }) }),
   // 기관 회원의 위험 신호 알림을 받을 메일. 빈 배열이면 메일이 가지 않는다
   setSiteAlertEmails: (code, emails) =>
     request(`/admin/sites/${code}`, { method: "PATCH", body: JSON.stringify({ alert_emails: emails }) }),

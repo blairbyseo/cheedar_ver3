@@ -327,6 +327,16 @@ def test_super_manages_sites_and_members(ctx):
     assert ctx.as_(ctx.ssg_admin).patch("/api/admin/sites/ssg", json={"alert_emails": []}).status_code == 403
     assert ctx.as_(ctx.boss).patch("/api/admin/sites/ssg", json={"alert_emails": []}).json()["alert_emails"] == []
 
+    # 기관 없는 회원의 알림 메일 — 슈퍼만 보고 바꾼다
+    before = client.get("/api/admin/no-site").json()
+    assert before["member_count"] >= 1 and before["alert_emails"] == []
+    put = lambda c, *emails: c.put("/api/admin/no-site/alert-emails", json={"alert_emails": list(emails)})  # noqa: E731
+    assert put(client, "a@h.kr", " b@h.kr").json() == {**before, "alert_emails": ["a@h.kr", "b@h.kr"]}
+    assert put(client, "주소아님").status_code == 400
+    assert put(client).json()["alert_emails"] == []
+    assert put(ctx.as_(ctx.ssg_admin), "x@h.kr").status_code == 403
+    client = ctx.as_(ctx.boss)
+
     # 기관 없는 회원을 ssg 로 → 기관 계정 목록에 나타난다
     assert client.put(f"/api/admin/sites/members/{ctx.old.id}", json={"site_code": "ssg"}).json()["site_code"] == "ssg"
     seen = ctx.as_(ctx.ssg_admin).get("/api/admin/users").json()
