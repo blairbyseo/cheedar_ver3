@@ -70,6 +70,18 @@ export default function SiteAdmin() {
     run(() => api.renameSite(site.code, next.trim()), (s) => `이름을 '${s.name}'(으)로 바꿨어요.`);
   }
 
+  function editAlertEmails(site) {
+    const next = window.prompt(
+      `${site.name} 회원의 위험 신호 알림을 받을 메일 (여러 명이면 쉼표로)\n비우면 기본 수신자에게 갑니다.`,
+      site.alert_emails.join(", ")
+    );
+    if (next === null) return;
+    run(
+      () => api.setSiteAlertEmails(site.code, next.split(",")),
+      (s) => (s.alert_emails.length ? `${s.name} 알림을 ${s.alert_emails.join(", ")}(으)로 보내요.` : `${s.name} 알림을 기본 수신자에게 보내요.`)
+    );
+  }
+
   function issueCode(site) {
     const wanted = window.prompt(
       `${site.name} 가입용 초대코드 (비우면 자동 생성)\n이 코드로 가입한 회원은 ${site.name} 소속이 됩니다.`,
@@ -150,9 +162,11 @@ export default function SiteAdmin() {
                 <p className="safety-meta">회원 {s.member_count}명</p>
                 <p className="safety-meta">관리자 계정: {s.admin_accounts.join(", ") || "아직 없음 (서버 터미널에서 만들어요)"}</p>
                 <p className="safety-meta">초대코드: {s.invite_codes.join(", ") || "아직 없음"}</p>
+                <p className="safety-meta">알림 메일: {s.alert_emails.join(", ") || "기본 수신자"}</p>
               </div>
               <div className="safety-actions">
                 <button className="btn-ghost" onClick={() => rename(s)}>이름 바꾸기</button>
+                <button className="btn-ghost" onClick={() => editAlertEmails(s)}>알림 메일</button>
                 <button className="btn-primary" onClick={() => issueCode(s)}>초대코드 발급</button>
               </div>
             </div>

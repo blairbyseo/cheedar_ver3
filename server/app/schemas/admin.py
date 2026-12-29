@@ -410,6 +410,7 @@ class AdminSiteItem(BaseModel):
     member_count: int
     admin_accounts: list[str]  # 이 기관 관리자 계정의 아이디
     invite_codes: list[str]  # 이 기관 초대코드
+    alert_emails: list[str]  # 위험 신호 알림을 받을 메일. 비어 있으면 기본 수신자에게 간다
     created_at: datetime
 
 
@@ -419,7 +420,10 @@ class AdminSiteCreateRequest(BaseModel):
 
 
 class AdminSiteUpdateRequest(BaseModel):
-    name: str
+    """보내지 않은 칸은 그대로 둔다."""
+
+    name: str | None = None
+    alert_emails: list[str] | None = None
 
 
 class AdminSiteMemberRequest(BaseModel):

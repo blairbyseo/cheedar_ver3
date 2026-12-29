@@ -4,6 +4,7 @@
 (app/scripts/sites.py)에 남겨 두었다. 바꾸는 동작마다 감사 로그 한 줄을 남긴다.
 """
 import logging
+import re
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import func, select
@@ -64,6 +65,16 @@ def my_scope(
     )
 
 
+def _clean_emails(emails: list[str]) -> list[str]:
+    out = list(dict.fromkeys(e.strip() for e in emails if e.strip()))
+    for e in out:
+        if not re.fullmatch(r"[^@\s,;<>]+@[^@\s,;<>]+\.[^@\s,;<>]+", e):
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, f"메일 주소가 아니에요: {e}")
+    if len(",".join(out)) > 500:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "메일 주소가 너무 많아요.")
+    return out
+
+
 def _site_item(db: Session, site: Site) -> AdminSiteItem:
     member_count = db.scalar(
         select(func.count())
@@ -87,6 +98,7 @@ def _site_item(db: Session, site: Site) -> AdminSiteItem:
         member_count=member_count,
         admin_accounts=list(admins),
         invite_codes=list(codes),
+        alert_emails=[e for e in site.alert_emails.split(",") if e],
         created_at=site.created_at,
     )
 
@@ -134,13 +146,19 @@ def update_site(
     site = db.get(Site, code)
     if site is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Site not found")
-    name = body.name.strip()
-    if not name:
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, "기관 이름을 입력해 주세요.")
-    site.name = name
+    # 보내지 않은 칸(None)은 그대로 둔다
+    if body.name is not None:
+        name = body.name.strip()
+        if not name:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, "기관 이름을 입력해 주세요.")
+        site.name = name
+        audit.info("site.rename code=%s name=%s by=%s", code, name, admin.user_id)
+    if body.alert_emails is not None:
+        emails = _clean_emails(body.alert_emails)
+        site.alert_emails = ",".join(emails)
+        audit.info("site.alert_emails code=%s count=%s by=%s", code, len(emails), admin.user_id)
     db.commit()
     db.refresh(site)
-    audit.info("site.rename code=%s name=%s by=%s", code, name, admin.user_id)
     return _site_item(db, site)
 
 

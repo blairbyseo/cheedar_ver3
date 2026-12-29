@@ -315,6 +315,18 @@ def test_super_manages_sites_and_members(ctx):
     assert client.post("/api/admin/sites", json={"code": "한글", "name": "X"}).status_code == 400
     assert client.patch("/api/admin/sites/ssg", json={"name": "신세계"}).json()["name"] == "신세계"
 
+    # 알림 메일: 이름과 따로 바뀌고, 이상한 주소는 거절한다
+    assert sites["ssg"]["alert_emails"] == []
+    def set_mail(*emails):
+        return client.patch("/api/admin/sites/ssg", json={"alert_emails": list(emails)})
+    saved = set_mail(" a@h.kr", "b@h.kr", "a@h.kr ", "").json()
+    assert saved["alert_emails"] == ["a@h.kr", "b@h.kr"] and saved["name"] == "신세계"
+    for bad in ("주소아님", "a@h.kr,b@h.kr", "a@h", "a@h.kr\nBcc: x@h.kr"):
+        assert set_mail(bad).status_code == 400
+    assert client.patch("/api/admin/sites/ssg", json={"name": "신세계"}).json()["alert_emails"] == ["a@h.kr", "b@h.kr"]
+    assert ctx.as_(ctx.ssg_admin).patch("/api/admin/sites/ssg", json={"alert_emails": []}).status_code == 403
+    assert ctx.as_(ctx.boss).patch("/api/admin/sites/ssg", json={"alert_emails": []}).json()["alert_emails"] == []
+
     # 기관 없는 회원을 ssg 로 → 기관 계정 목록에 나타난다
     assert client.put(f"/api/admin/sites/members/{ctx.old.id}", json={"site_code": "ssg"}).json()["site_code"] == "ssg"
     seen = ctx.as_(ctx.ssg_admin).get("/api/admin/users").json()

@@ -138,7 +138,8 @@ class Settings(BaseSettings):
 
     # --- 위험 신호 알림 메일 (services/safety_alert.py) ------------------------
     # 셋 중 하나라도 비어 있으면 메일은 나가지 않고 관리자 화면에만 남는다.
-    safety_alert_emails: str = ""  # 받는 사람, 쉼표 구분
+    # 기본 수신자, 쉼표 구분. 기관 회원 알림은 기관 관리 화면에 적은 주소로 가고, 거기가 비었을 때만 여기로 온다
+    safety_alert_emails: str = ""
     gmail_smtp_user: str | None = None
     gmail_smtp_password: str | None = None  # Gmail 앱 비밀번호
     admin_url: str = "https://admin.cheddar-care.com"

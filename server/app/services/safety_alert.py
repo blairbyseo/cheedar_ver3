@@ -2,6 +2,7 @@
 
 담는 내용은 마음일기 위기 알림과 같다(2026-12-29 유빈): 누구인지(성별·나이), 정도, 그때까지의 대화.
 체다에는 실명 칸이 없어 닉네임과 아이디를 쓴다. 대화가 세션으로 나뉘지 않아 최근 하루, 최대 20개만 싣는다.
+받는 사람도 마음일기와 같다: 기관 회원이면 그 기관에 적어 둔 주소, 없으면 기본 수신자.
 보낸 결과는 이벤트 description 끝에 mail=sent|failed 로 남겨 관리자 화면에서 보이게 한다.
 """
 import html
@@ -72,7 +73,7 @@ def send_alert(event_id: int) -> None:
                 return
             user = db.get(User, event.user_id)
             site = db.scalar(
-                select(Site.name)
+                select(Site)
                 .join(UserSite, UserSite.site_code == Site.code)
                 .where(UserSite.user_id == event.user_id)
             )
@@ -83,7 +84,7 @@ def send_alert(event_id: int) -> None:
                 when = when.astimezone(KST)
             rows = [
                 ("회원", _identity(db, user)),
-                ("기관", html.escape(site) if site else "없음"),
+                ("기관", html.escape(site.name) if site else "없음"),
                 ("내용", ALERT_LABELS[event.detected_category]),
                 ("정도", level),
                 ("시각", when.strftime("%Y-%m-%d %H:%M")),
@@ -94,7 +95,10 @@ def send_alert(event_id: int) -> None:
                 body += f"<p>{talk}</p>"
             body += f'<p><a href="{settings.admin_url}/users/{user.id}">관리자 화면에서 보기</a></p>'
             body += "<p>자동으로 판정한 결과라 실제와 다를 수 있습니다.</p>"
-            sent = mail.send(settings.safety_alert_recipients, f"[체다] 위험 신호 알림 ({level})", body)
+            # 기관 회원이면 그 기관의 수신자에게만. 기관이 정해 두지 않았으면 기본 수신자에게 — 알림을 버리지 않는다
+            to = [e for e in site.alert_emails.split(",") if e] if site else []
+            where = f"[{site.name}] " if site else ""
+            sent = mail.send(to or settings.safety_alert_recipients, f"{where}[체다] 위험 신호 알림 ({level})", body)
             event.description = f"{event.description or ''}; mail={'sent' if sent else 'failed'}"
             db.commit()
     except Exception:  # noqa: BLE001

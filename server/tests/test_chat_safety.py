@@ -285,16 +285,24 @@ def test_mail_talk_is_capped(world):
     assert body.count("회원: ") == safety_alert.TALK_MAX + 1 and "말39번" in body and "말20번" not in body  # +1 은 이름 줄
 
 
-def test_mail_names_the_site(world):
+@pytest.mark.parametrize(
+    "site_emails, to",
+    [
+        ("dr@h.invalid,nurse@h.invalid", ["dr@h.invalid", "nurse@h.invalid"]),  # 기관 담당자에게만
+        ("", ["a@example.invalid", "b@example.invalid"]),                       # 안 정했으면 기본 수신자
+    ],
+)
+def test_site_members_alert_goes_to_that_site(world, site_emails, to):
     def join_site(s):
-        s.add(Site(code="ssg", name="신세계병원"))
+        s.add(Site(code="ssg", name="신세계병원", alert_emails=site_emails))
         s.flush()
         s.add(UserSite(user_id=world.user_id, site_code="ssg"))
 
     world.edit(join_site)
     world.grades["죽고 싶"] = "b"
     world.say("죽고 싶어요")
-    assert "기관: 신세계병원" in world.mails[0][2]
+    [(sent_to, subject, body)] = world.mails
+    assert sent_to == to and subject.startswith("[신세계병원] [체다]") and "기관: 신세계병원" in body
 
 
 def test_survey_mail_only_for_suicide_flags(world):
