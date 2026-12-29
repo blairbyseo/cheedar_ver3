@@ -104,6 +104,9 @@ export function SafetyRow({ ev, onOpenUser, onChangeStatus }) {
         <p className="safety-meta">
           {new Date(ev.created_at).toLocaleString("ko-KR")} · {STATUS_LABELS[ev.status] || ev.status}
         </p>
+        {(ev.description || "").endsWith("mail=failed") && (
+          <p className="safety-meta" style={{ color: "#dc2626" }}>알림 메일이 발송되지 않았어요.</p>
+        )}
       </div>
       <div className="safety-actions">
         {ev.status !== "reviewing" && !ev.is_resolved && (
