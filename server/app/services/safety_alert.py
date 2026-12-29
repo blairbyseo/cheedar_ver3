@@ -2,8 +2,9 @@
 
 담는 내용은 마음일기 위기 알림과 같다(2026-12-29 유빈): 누구인지(성별·나이), 정도, 그때까지의 대화.
 체다에는 실명 칸이 없어 닉네임과 아이디를 쓴다. 대화가 세션으로 나뉘지 않아 최근 하루, 최대 20개만 싣는다.
-받는 사람도 마음일기와 같다: 기관 회원이면 그 기관에 적어 둔 주소, 없으면 기본 수신자.
-보낸 결과는 이벤트 description 끝에 mail=sent|failed 로 남겨 관리자 화면에서 보이게 한다.
+받는 사람은 회원의 기관에 적어 둔 주소뿐이다(기본 수신자 없음, 2026-12-29 유빈).
+기관이 없거나 적어 둔 주소가 없으면 메일 없이 관리자 화면에만 남는다(mail=none).
+보낸 결과는 이벤트 description 끝에 mail=sent|failed|none 으로 남겨 관리자 화면에서 보이게 한다.
 """
 import html
 import logging
@@ -55,14 +56,13 @@ def is_unsent(event: SafetyEvent) -> bool:
     mark = event.description or ""
     if "mail=sent" in mark:
         return False
-    return "mail=failed" in mark or _age(event) > _IN_FLIGHT
+    return "mail=" in mark or _age(event) > _IN_FLIGHT  # 실패했거나, 그때는 받을 곳이 없었다
 
 
 def resend_missed() -> None:
     """서버가 뜰 때 한 번: 최근 24시간에 보내지 못한 알림을 다시 보낸다(발송 도중 재시작·메일 장애)."""
-    s = get_settings()
-    if not mail.is_configured() or not s.safety_alert_recipients:
-        logger.error("위험 신호 알림 메일 설정이 비어 있음 — 관리자 화면에만 남는다")
+    if not mail.is_configured():
+        logger.error("위험 신호 알림 메일을 보내는 계정이 비어 있음 — 관리자 화면에만 남는다")
     try:
         with SessionLocal() as db:
             events = db.scalars(
@@ -155,7 +155,7 @@ def _render(level: str, color: str, rows: list[tuple[str, str]], talk: list[tupl
 
 
 def _send_with_retry(to: list[str], subject: str, body: str, text: str) -> bool:
-    for wait in RETRY_WAITS_S if mail.is_configured() and to else (0,):
+    for wait in RETRY_WAITS_S if mail.is_configured() else (0,):
         time.sleep(wait)
         if mail.send(to, subject, body, text):
             return True
@@ -192,19 +192,17 @@ def send_alert(event_id: int) -> None:
                 _talk(db, event.message_id) if event.message_id else [],
                 f"{settings.admin_url}/users/{user.id}",
             )
-            # 기관 회원이면 그 기관의 수신자에게만. 기관이 정해 두지 않았으면 기본 수신자에게 — 알림을 버리지 않는다
             to = [e for e in site.alert_emails.split(",") if e] if site else []
             where = f"[{site.name}] " if site else ""
             # 제목이 같으면 Gmail 이 앞 메일과 묶고 겹치는 대화를 접어 버린다 — 시각을 넣어 따로 뜨게 한다
             subject = f"{where}[체다] 위험 신호 알림 ({level}) {when_text[5:]}"
-            to = to or settings.safety_alert_recipients
         # 보내는 동안(길면 1분 남짓)은 DB 연결을 잡고 있지 않는다
-        sent = _send_with_retry(to, subject, body, text)
+        result = "none" if not to else "sent" if _send_with_retry(to, subject, body, text) else "failed"
         with SessionLocal() as db:
             event = db.get(SafetyEvent, event_id)
             if event is not None:  # 그사이 탈퇴했으면 없다
                 rest = re.sub(r"; mail=\w+", "", event.description or "")
-                event.description = f"{rest}; mail={'sent' if sent else 'failed'}"
+                event.description = f"{rest}; mail={result}"
                 db.commit()
     except Exception:  # noqa: BLE001
         logger.exception("위험 신호 알림 실패: event_id=%s", event_id)

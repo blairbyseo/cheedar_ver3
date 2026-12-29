@@ -1,6 +1,6 @@
 """sites.alert_emails — 기관 회원의 위험 신호 알림을 받을 메일(쉼표 구분)
 
-추가만 하는 변경이다. 비어 있으면 기본 수신자(SAFETY_ALERT_EMAILS)에게 간다.
+추가만 하는 변경이다. 비어 있으면 메일이 가지 않고 관리자 화면에만 남는다.
 
 Revision ID: 0042_site_alert_emails
 Revises: 0041_reward_visibility

@@ -39,8 +39,11 @@ class World:
         self.mails: list[tuple] = []
         self.mail_ok = True
         with make_session() as s:
+            s.add(Site(code="team", name="연구팀", alert_emails="a@example.invalid,b@example.invalid"))
             user = User(user_id="kim", nickname="<b>김</b>", password_hash="x", age=34)
             s.add(user)
+            s.flush()
+            s.add(UserSite(user_id=user.id, site_code="team"))
             s.commit()
             self.user_id = user.id
         self.client = TestClient(app)
@@ -106,7 +109,6 @@ def world(tmp_path, monkeypatch):
     settings = get_settings()
     monkeypatch.setattr(settings, "openai_api_key", "test")
     monkeypatch.setattr(settings, "ai_mock_mode", False)
-    monkeypatch.setattr(settings, "safety_alert_emails", "a@example.invalid, b@example.invalid")
     monkeypatch.setattr(settings, "gmail_smtp_user", "team@example.invalid")
     monkeypatch.setattr(settings, "gmail_smtp_password", "pw")
     monkeypatch.setattr(safety_alert, "RETRY_WAITS_S", (0, 0, 0))
@@ -300,24 +302,37 @@ def test_mail_talk_is_capped(world):
     assert text.split("대화 내역")[1].count("회원: ") == safety_alert.TALK_MAX and "말39번" in text and "말20번" not in text
 
 
-@pytest.mark.parametrize(
-    "site_emails, to",
-    [
-        ("dr@h.invalid,nurse@h.invalid", ["dr@h.invalid", "nurse@h.invalid"]),  # 기관 담당자에게만
-        ("", ["a@example.invalid", "b@example.invalid"]),                       # 안 정했으면 기본 수신자
-    ],
-)
-def test_site_members_alert_goes_to_that_site(world, site_emails, to):
-    def join_site(s):
-        s.add(Site(code="ssg", name="신세계병원", alert_emails=site_emails))
+def test_alert_goes_only_to_the_members_site(world):
+    def move(s):
+        s.add(Site(code="ssg", name="신세계병원", alert_emails="dr@h.invalid"))
         s.flush()
-        s.add(UserSite(user_id=world.user_id, site_code="ssg"))
+        s.get(UserSite, world.user_id).site_code = "ssg"
 
-    world.edit(join_site)
+    world.edit(move)
     world.grades["죽고 싶"] = "b"
     world.say("죽고 싶어요")
     [(sent_to, subject, body, text)] = world.mails
-    assert sent_to == to and subject.startswith("[신세계병원] [체다]") and "신세계병원" in body and "신세계병원" in text
+    assert sent_to == ["dr@h.invalid"] and subject.startswith("[신세계병원] [체다]")
+    assert "신세계병원" in body and "신세계병원" in text
+
+
+@pytest.mark.parametrize("no_site", [True, False])
+def test_no_recipient_means_no_mail_but_the_signal_stays(world, no_site):
+    """기관이 없거나 기관에 적어 둔 메일이 없는 회원 — 기본 수신자는 없다."""
+    def clear(s):
+        if no_site:
+            s.delete(s.get(UserSite, world.user_id))
+        else:
+            s.get(Site, "team").alert_emails = ""
+
+    world.edit(clear)
+    world.grades["죽고 싶"] = "b"
+    assert "109" in world.say("죽고 싶어요")
+    assert world.mails == [] and world.events[0].description.endswith("mail=none")
+    if not no_site:  # 나중에 주소를 적으면 다음 위험한 말부터 간다
+        world.edit(lambda s: setattr(s.get(Site, "team"), "alert_emails", "a@example.invalid"))
+        world.say("죽고 싶어요")
+        assert len(world.mails) == 1 and world.events[0].description.endswith("mail=sent")
 
 
 def test_survey_mail_only_for_suicide_flags(world):

@@ -24,7 +24,7 @@ class Site(Base):
     # 소문자·숫자·밑줄만 (마이그레이션 0038 의 CHECK 와 scope.normalize_site_code 가 강제)
     code: Mapped[str] = mapped_column(String(40), primary_key=True)
     name: Mapped[str] = mapped_column(String(80), nullable=False)
-    # 이 기관 회원의 위험 신호 알림을 받을 메일(쉼표 구분). 비어 있으면 기본 수신자에게 간다
+    # 이 기관 회원의 위험 신호 알림을 받을 메일(쉼표 구분). 비어 있으면 메일이 가지 않는다
     alert_emails: Mapped[str] = mapped_column(String(500), nullable=False, default="", server_default="")
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()

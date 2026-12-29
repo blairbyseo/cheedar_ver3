@@ -201,7 +201,7 @@ export const api = {
     request("/admin/sites", { method: "POST", body: JSON.stringify({ code, name }) }),
   renameSite: (code, name) =>
     request(`/admin/sites/${code}`, { method: "PATCH", body: JSON.stringify({ name }) }),
-  // 기관 회원의 위험 신호 알림을 받을 메일. 빈 배열이면 기본 수신자에게 간다
+  // 기관 회원의 위험 신호 알림을 받을 메일. 빈 배열이면 메일이 가지 않는다
   setSiteAlertEmails: (code, emails) =>
     request(`/admin/sites/${code}`, { method: "PATCH", body: JSON.stringify({ alert_emails: emails }) }),
   // 회원을 기관으로 옮기거나(siteCode) 뗀다(null)

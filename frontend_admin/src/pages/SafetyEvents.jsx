@@ -82,6 +82,14 @@ export default function SafetyEvents() {
   );
 }
 
+// 알림 메일이 안 나간 까닭. 메일 기능이 생기기 전의 설문 신호에는 표시가 없으므로 아무 말도 하지 않는다
+function mailNote(ev) {
+  const mark = ev.description || "";
+  if (mark.includes("mail=none")) return "알림 메일을 받을 곳이 없어 보내지 않았어요.";
+  if (mark.includes("mail=failed") || (ev.source === "chat" && !mark.includes("mail=sent"))) return "알림 메일이 발송되지 않았어요.";
+  return "";
+}
+
 export function SafetyRow({ ev, onOpenUser, onChangeStatus }) {
   const risk = riskMeta(ev.risk_level);
   return (
@@ -104,9 +112,7 @@ export function SafetyRow({ ev, onOpenUser, onChangeStatus }) {
         <p className="safety-meta">
           {new Date(ev.created_at).toLocaleString("ko-KR")} · {STATUS_LABELS[ev.status] || ev.status}
         </p>
-        {(ev.source === "chat" ? !(ev.description || "").includes("mail=sent") : (ev.description || "").includes("mail=failed")) && (
-          <p className="safety-meta" style={{ color: "#dc2626" }}>알림 메일이 발송되지 않았어요.</p>
-        )}
+        {mailNote(ev) && <p className="safety-meta" style={{ color: "#dc2626" }}>{mailNote(ev)}</p>}
       </div>
       <div className="safety-actions">
         {ev.status !== "reviewing" && !ev.is_resolved && (
