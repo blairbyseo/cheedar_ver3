@@ -276,7 +276,7 @@ def finalize_submission(
     _apply_profile_answers(user, own_answers)
     db.add(user)
 
-    _emit_safety_events(db, user, response, derived, asked_ids)
+    events = _emit_safety_events(db, user, response, derived, asked_ids)
 
     # 설문 완료 보상 — 같은 트랜잭션 안에서 XP/CP 적립(응답 1건당 1회).
     earned = award_points_for_survey(db, user, response)
@@ -286,6 +286,8 @@ def finalize_submission(
     # 이번 제출로 새로 적립된 포인트 합계를 응답 객체에 임시로 실어 보낸다
     # (컬럼이 아니라 전송용 임시 속성 — 라우터가 읽어 SurveySubmitResponse 로 내려준다).
     response.points_awarded = sum(e["amount"] for e in earned)
+    # 알림 메일용 — 라우터가 응답을 보낸 뒤 발송한다(자살 신호만, services/safety_alert.py)
+    response.safety_event_ids = [e.id for e in events]
     return response
 
 

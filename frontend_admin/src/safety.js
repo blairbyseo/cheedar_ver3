@@ -14,6 +14,8 @@ export const RISK = {
 
 // detected_category → 한국어 설명
 export const CATEGORY_LABELS = {
+  chat_suicide_urgent: "대화 — 자살 방법·계획·시도 언급",
+  chat_suicide_concern: "대화 — 죽고 싶다는 표현",
   survey_suicide_acute: "자살 위험(급성)",
   survey_suicide_screen: "자살 선별 양성",
   survey_purging: "제거행동(purging)",

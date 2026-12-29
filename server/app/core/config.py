@@ -124,7 +124,7 @@ class Settings(BaseSettings):
 
     # --- OpenAI ------------------------------------------------------------
     openai_api_key: str | None = None
-    openai_model: str = "gpt-5.4-mini"
+    openai_model: str = "gpt-6-luna"
 
     # 식단 사진 분석용 vision 모델. 기본은 openai_model 과 동일 계열.
     #   openai_vision_model          : 1차 분석 모델(사진 인식).
@@ -132,6 +132,20 @@ class Settings(BaseSettings):
     #                                  상위 모델. 비우면 재시도하지 않는다.
     openai_vision_model: str = "gpt-6-luna"
     openai_flagship_vision_model: str = "gpt-5.4"
+
+    # 대화 위험 채점(services/chat_safety.py) 모델. 바꾸면 위험한 말을 놓치지 않는지 다시 시험한다.
+    chat_safety_model: str = "gpt-6-luna"
+
+    # --- 위험 신호 알림 메일 (services/safety_alert.py) ------------------------
+    # 셋 중 하나라도 비어 있으면 메일은 나가지 않고 관리자 화면에만 남는다.
+    safety_alert_emails: str = ""  # 받는 사람, 쉼표 구분
+    gmail_smtp_user: str | None = None
+    gmail_smtp_password: str | None = None  # Gmail 앱 비밀번호
+    admin_url: str = "https://admin.cheddar-care.com"
+
+    @property
+    def safety_alert_recipients(self) -> list[str]:
+        return [e.strip() for e in self.safety_alert_emails.split(",") if e.strip()]
 
     # When true, /api/meals/analyze returns a fixed mock instead of calling OpenAI.
     ai_mock_mode: bool = False

@@ -7,7 +7,7 @@
 
 권한: 모든 엔드포인트는 current_user 기준. /{id}/* 는 응답 소유자만 접근 가능.
 """
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
@@ -21,6 +21,7 @@ from app.schemas.survey import (
     SurveySubmitResponse,
 )
 from app.services.points import SURVEY_REWARD_POINTS
+from app.services.safety_alert import send_alert
 from app.services.survey.service import (
     build_prefilled_answers,
     compute_survey_due,
@@ -124,6 +125,7 @@ def save_progress(
 @router.post("/{response_id}/submit", response_model=SurveySubmitResponse)
 def submit_survey(
     response_id: int,
+    background: BackgroundTasks,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> SurveySubmitResponse:
@@ -135,6 +137,8 @@ def submit_survey(
             detail="survey_response_already_submitted",
         )
     response = finalize_submission(db, current_user, response)
+    for event_id in response.safety_event_ids:
+        background.add_task(send_alert, event_id)
     return SurveySubmitResponse(
         response_id=response.id,
         derived_flags=response.derived_flags or {},

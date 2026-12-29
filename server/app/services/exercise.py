@@ -97,7 +97,7 @@ def estimate_met(exercise_name: str) -> dict:
         return fallback
 
     # 지연 import — openai_client 의 동기 클라이언트 재사용
-    from app.services.openai_client import _client, _strip_code_fence
+    from app.services.openai_client import _client, _no_reasoning, _strip_code_fence
 
     try:
         resp = _client().chat.completions.create(
@@ -107,6 +107,7 @@ def estimate_met(exercise_name: str) -> dict:
                 {"role": "user", "content": f"운동명: {name}"},
             ],
             response_format={"type": "json_object"},
+            **_no_reasoning(settings.openai_model),
         )
         data = json.loads(_strip_code_fence(resp.choices[0].message.content or ""))
     except (OpenAIError, json.JSONDecodeError, KeyError, IndexError) as exc:

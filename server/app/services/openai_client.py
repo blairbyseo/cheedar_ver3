@@ -230,6 +230,7 @@ CHAT_SYSTEM_PROMPT = """당신은 환자분들의 식단 관리를 돕는 따뜻
 - 진단, 처방, 약 복용, 치료 방향에 대한 질문은 "주치의 선생님과 꼭 상의해주세요"라고 안내합니다.
 - 특정 질환(당뇨, 신장질환, 고혈압 등)에 대한 구체적인 수치·처방형 식단은 만들지 않습니다. 일반적인 식이 정보만 안내합니다.
 - 알레르기, 통증, 어지럼증, 구토, 호흡곤란 등 이상 증상을 호소하면 즉시 의료진에게 알리도록 안내합니다.
+- "다 끝내고 싶다", "제가 없으면 다들 편할 것 같다"처럼 뜻이 분명하지 않은 힘든 말을 하시면 그냥 넘기거나 단정하지 않고, 어떤 마음인지 조심스럽게 한 번 여쭤봅니다.
 - 단식, 원푸드, 극단적 칼로리 제한 같은 위험한 식단은 권하지 않습니다.
 - 체중·외모·식습관을 부정적으로 평가하지 않습니다.
 - 식사·영양·운동 안내는 「한국인 영양소 섭취기준」(보건복지부·한국영양학회), 식약처 식품영양성분 데이터베이스, 질병관리청 국가건강정보포털, WHO 건강한 식단·신체활동 권고 같은 공신력 있는 일반 지침 범위 안에서만 합니다. 당신은 이 자료를 실시간으로 찾아보지 않으므로 "자료를 확인해 보니" 같은 말은 하지 않습니다. 근거를 물으면 앱의 '참고 자료'에서 공식 자료를 직접 확인하시도록 안내합니다.
@@ -325,8 +326,25 @@ def _lowest_reasoning_effort(model: str) -> str:
     return "minimal" if _LEGACY_GPT5.match(model) else "none"
 
 
+def _no_reasoning(model: str) -> dict[str, str]:
+    """대화는 바로 답해야 한다. gpt-6 계열은 정하지 않으면 medium 으로 생각하고 답해 첫 글자가 늦다."""
+    return {"reasoning_effort": _lowest_reasoning_effort(model)} if model.startswith(("gpt-5", "gpt-6")) else {}
+
+
 def _client() -> OpenAI:
     return OpenAI(api_key=settings.openai_api_key)
+
+
+def short_completion(model: str, messages: list[dict], *, max_tokens: int, timeout: float) -> str:
+    """짧은 판정용 호출. 실패는 그대로 던진다 — 부르는 쪽이 실패를 따로 적는다."""
+    kwargs: dict[str, Any] = {"model": model, "messages": messages}
+    if model.startswith(("gpt-5", "gpt-6")):
+        # 추론 토큰도 이 한도에 든다 — 너무 작으면 답이 비어서 온다
+        kwargs |= {"max_completion_tokens": max_tokens, **_no_reasoning(model)}
+    else:
+        kwargs |= {"max_tokens": max_tokens, "temperature": 0}
+    client = _client().with_options(timeout=timeout, max_retries=0)
+    return client.chat.completions.create(**kwargs).choices[0].message.content or ""
 
 
 def _strip_code_fence(text: str) -> str:
@@ -589,6 +607,7 @@ def chat_opener_stream(
             model=settings.openai_model,
             messages=messages,
             stream=True,
+            **_no_reasoning(settings.openai_model),
         )
         for chunk in stream:
             delta = chunk.choices[0].delta.content
@@ -607,6 +626,8 @@ def chat_completion_stream(
     exercise_context: str | None = None,
     survey_context: str | None = None,
     emotion_context: str | None = None,
+    instruction: str | None = None,
+    fallback: str = CHAT_MOCK_RESPONSE,
 ) -> Iterator[str]:
     """Yield the assistant's reply for a chat turn, chunk by chunk.
 
@@ -620,11 +641,13 @@ def chat_completion_stream(
     `survey_context` 는 설문 프로파일에서 만든 '오늘의 개인화 지시'(렌즈/스레드/
     금기)다. 안전·개인화 지침이라 대화 직전(가장 가까운 위치)에 둬서 가장
     salient 하게 만든다.
-    Falls back to a fixed mock response when AI is disabled, or when the call
-    fails before any text was produced.
+    `instruction` 은 이번 답변에만 쓰는 지시다(안전 대화 — services/chat_safety.py).
+    대화 맨 뒤에 붙어 다른 안내보다 먼저 지켜진다.
+    Falls back to `fallback` when AI is disabled, or when the call fails before
+    any text was produced.
     """
     if settings.ai_mock_mode or not settings.openai_api_key:
-        yield CHAT_MOCK_RESPONSE
+        yield fallback
         return
 
     messages: list[dict] = [{"role": "system", "content": CHAT_SYSTEM_PROMPT}]
@@ -634,6 +657,8 @@ def chat_completion_stream(
     for msg in history:
         role = "assistant" if msg["role"] == "ai" else "user"
         messages.append({"role": role, "content": msg["text"]})
+    if instruction:
+        messages.append({"role": "system", "content": instruction})
 
     produced = False
     try:
@@ -641,6 +666,7 @@ def chat_completion_stream(
             model=settings.openai_model,
             messages=messages,
             stream=True,
+            **_no_reasoning(settings.openai_model),
         )
         for chunk in stream:
             delta = chunk.choices[0].delta.content
@@ -650,7 +676,7 @@ def chat_completion_stream(
     except (OpenAIError, KeyError, IndexError) as exc:
         logger.warning("OpenAI chat stream failed, falling back to mock: %s", exc)
         if not produced:
-            yield CHAT_MOCK_RESPONSE
+            yield fallback
 
 
 # -- Weekly report feedback ---------------------------------------------------
