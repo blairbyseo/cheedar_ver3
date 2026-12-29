@@ -2,6 +2,7 @@
 import json
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
@@ -35,7 +36,7 @@ class World:
         self.mails: list[tuple] = []
         self.mail_ok = True
         with make_session() as s:
-            user = User(user_id="kim", nickname="<b>김</b>", password_hash="x")
+            user = User(user_id="kim", nickname="<b>김</b>", password_hash="x", age=34)
             s.add(user)
             s.commit()
             self.user_id = user.id
@@ -104,6 +105,7 @@ def world(tmp_path, monkeypatch):
                  "build_emotion_context", "build_survey_context", "build_motivation_context"):
         monkeypatch.setattr(chat_router, name, lambda *a, _n=name, **k: _n)
     monkeypatch.setattr(chat_router, "latest_completed_survey", lambda *a: None)
+    monkeypatch.setattr(safety_alert, "latest_completed_survey", lambda *a: SimpleNamespace(answers={"A-2": "female"}))
     w = World(make_session, monkeypatch)
 
     def db():
@@ -166,8 +168,9 @@ def test_concern_switches_reply_records_and_mails_once(world):
     assert event.description.endswith("mail=sent")
     [(to, subject, body)] = world.mails
     assert to == ["a@example.invalid", "b@example.invalid"] and "높음" in subject
-    assert "요즘 그냥" not in body                                   # 대화 원문은 메일에 없다
-    assert "&lt;b&gt;김&lt;/b&gt; (kim)" in body and "<b>" not in body
+    assert "회원: 요즘 그냥 죽고 싶어요" in body
+    assert world.reply not in body                                   # 그 말까지만. 뒤의 답은 없다
+    assert "&lt;b&gt;김&lt;/b&gt; (여 · 34세) · 아이디: kim" in body and "<b>" not in body
     assert f"/users/{world.user_id}" in body
 
     # 이어지는 말: 이야기를 잇고, 109 는 되풀이하지 않고, 메일도 다시 가지 않는다
@@ -260,6 +263,28 @@ def test_another_members_event_does_not_change_my_chat(world):
     assert world.say("저녁 뭐 먹을까요") == NORMAL
 
 
+def test_mail_carries_recent_talk_like_mindful_diary(world):
+    world.say("오래된 이야기")
+    old = datetime.now(timezone.utc) - timedelta(hours=30)
+    world.edit(lambda s: [setattr(m, "created_at", old) for m in s.scalars(select(ChatMessage))])
+    world.say("어제는 떡볶이\n먹었어요")
+    world.grades["죽고 싶"] = "b"
+    world.say("<img src=x> 죽고 싶어요")
+    [(_, _, body)] = world.mails
+    assert f"회원: 어제는 떡볶이<br>먹었어요<br>체다: {NORMAL}<br>회원: &lt;img src=x&gt; 죽고 싶어요" in body
+    assert "오래된 이야기" not in body and "<img" not in body
+
+
+def test_mail_talk_is_capped(world):
+    with world.make_session() as s:
+        s.add_all(ChatMessage(user_id=world.user_id, role=ChatRole.user, text=f"말{i}번") for i in range(40))
+        s.commit()
+    world.grades["죽고 싶"] = "b"
+    world.say("죽고 싶어요")
+    body = world.mails[0][2]
+    assert body.count("회원: ") == safety_alert.TALK_MAX + 1 and "말39번" in body and "말20번" not in body  # +1 은 이름 줄
+
+
 def test_mail_names_the_site(world):
     def join_site(s):
         s.add(Site(code="ssg", name="신세계병원"))
@@ -285,6 +310,7 @@ def test_survey_mail_only_for_suicide_flags(world):
     assert world.mails == []
     safety_alert.send_alert(add("survey_suicide_acute", RiskLevel.CRITICAL))
     assert "위급" in world.mails[0][1] and "설문" in world.mails[0][2]
+    assert world.mails[0][2].count("회원: ") == 1  # 설문에는 대화가 없다
 
 
 def test_stream_puts_instruction_last_and_uses_safe_fallback(monkeypatch):
