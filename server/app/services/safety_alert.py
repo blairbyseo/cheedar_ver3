@@ -26,30 +26,31 @@ logger = logging.getLogger(__name__)
 
 # 메일을 보내는 신호. 섭식·정신증 등 다른 설문 신호는 지금처럼 관리자 화면에만 뜬다.
 ALERT_LABELS = {
-    "chat_suicide_urgent": "대화 — 자살 방법·계획·시도 언급",
-    "chat_suicide_concern": "대화 — 죽고 싶다는 표현",
-    "survey_suicide_acute": "설문 — 지금도 자살 생각이 있다고 답함",
-    "survey_suicide_screen": "설문 — 자살 관련 문항에 '예'",
+    "chat_suicide_urgent": "대화에서 자살 방법·계획·시도를 말했습니다",
+    "chat_suicide_concern": "대화에서 죽고 싶다는 표현이 나왔습니다",
+    "survey_suicide_acute": "설문에서 지금도 자살 생각이 있다고 답했습니다",
+    "survey_suicide_screen": "설문의 자살 관련 문항에 '예'라고 답했습니다",
 }
 TALK_WINDOW, TALK_MAX = timedelta(hours=24), 20
 _GENDERS = {"male": "남", "female": "여"}  # 설문 A-2
 _LEVEL_LABELS = {RiskLevel.CRITICAL: "위급", RiskLevel.HIGH: "높음"}
+_LEVEL_COLORS = {RiskLevel.CRITICAL: "#b3261e", RiskLevel.HIGH: "#b45309"}
+_NOTICE = "자동으로 판정한 결과라 실제와 다를 수 있습니다."
 
 
 def _identity(db: Session, user: User) -> str:
-    """"닉네임 (여 · 34세) · 아이디: kim". 모르는 값은 뺀다."""
+    """"닉네임 (여 · 34세) · 아이디 kim". 모르는 값은 뺀다."""
     survey = latest_completed_survey(db, user.id)
     gender = _GENDERS.get((survey.answers or {}).get("A-2")) if survey else None
     known = " · ".join(v for v in (gender, f"{user.age}세" if user.age else None) if v)
-    name = f"{user.nickname or '닉네임 없음'}{f' ({known})' if known else ''} · 아이디: {user.user_id}"
-    return html.escape(name)
+    return f"{user.nickname or '닉네임 없음'}{f' ({known})' if known else ''} · 아이디 {user.user_id}"
 
 
-def _talk(db: Session, message_id: int) -> str:
-    """신호가 잡힌 말까지의 대화. 그 뒤의 말과 답은 넣지 않는다."""
+def _talk(db: Session, message_id: int) -> list[tuple[str, str]]:
+    """신호가 잡힌 말까지의 대화 [(누가, 말)]. 맨 끝이 신호가 잡힌 말이다. 그 뒤의 말과 답은 넣지 않는다."""
     last = db.get(ChatMessage, message_id)
     if last is None:
-        return ""
+        return []
     rows = db.scalars(
         select(ChatMessage)
         .where(
@@ -60,8 +61,49 @@ def _talk(db: Session, message_id: int) -> str:
         .order_by(ChatMessage.id.desc())
         .limit(TALK_MAX)
     ).all()
-    lines = (f"{'회원' if m.role == ChatRole.user else '체다'}: {html.escape(m.text)}" for m in reversed(rows))
-    return "<br>".join(line.replace("\n", "<br>") for line in lines)
+    return [("회원" if m.role == ChatRole.user else "체다", m.text) for m in reversed(rows)]
+
+
+def _render(level: str, color: str, title: str, lines: list[str], talk: list[tuple[str, str]], url: str) -> tuple[str, str]:
+    """(HTML, 일반 글). 메일 앱은 <style> 을 버리는 곳이 많아 모양을 태그마다 적는다."""
+    e = lambda v: html.escape(v).replace("\n", "<br>")  # noqa: E731
+    quote = talk[-1][1] if talk else ""
+    parts = [
+        '<div style="max-width:560px;margin:0 auto;padding:8px 4px 24px;color:#222;line-height:1.6;word-break:keep-all;overflow-wrap:anywhere;'
+        "font-family:-apple-system,'Apple SD Gothic Neo','Malgun Gothic',sans-serif;font-size:15px\">",
+        f'<div style="display:inline-block;background:{color};color:#fff;font-size:13px;font-weight:700;'
+        f'border-radius:4px;padding:2px 10px">{e(level)}</div>',
+        f'<div style="font-size:20px;font-weight:700;line-height:1.4;margin:10px 0 6px">{e(title)}</div>',
+        f'<div style="color:#666;font-size:14px">{"<br>".join(e(v) for v in lines)}</div>',
+    ]
+    if quote:
+        parts.append(
+            f'<div style="border-left:4px solid {color};background:#f7f5f0;padding:12px 16px;margin:18px 0;'
+            f'font-size:16px">{e(quote)}</div>'
+        )
+    parts.append(
+        f'<div style="margin:20px 0"><a href="{url}" style="display:inline-block;background:#222;color:#fff;'
+        'text-decoration:none;font-weight:700;border-radius:6px;padding:10px 18px">관리자 화면에서 보기</a></div>'
+    )
+    if len(talk) > 1:
+        parts.append(
+            '<div style="border-top:1px solid #e3e0d8;padding-top:16px;margin-top:24px;font-weight:700">'
+            "최근 하루 대화</div>"
+        )
+        for who, said in talk:
+            parts.append(
+                f'<div style="margin-top:10px"><div style="color:#888;font-size:12px">{who}</div>'
+                f"<div>{e(said)}</div></div>"
+            )
+    parts.append(f'<div style="color:#888;font-size:13px;margin-top:28px">{_NOTICE}</div></div>')
+
+    text = [f"[{level}] {title}", *lines, ""]
+    if quote:
+        text += [f'"{quote}"', ""]
+    text += [f"관리자 화면에서 보기: {url}", ""]
+    if len(talk) > 1:
+        text += ["최근 하루 대화", *(f"{who}: {said}" for who, said in talk), ""]
+    return "".join(parts), "\n".join([*text, _NOTICE, ""])
 
 
 def send_alert(event_id: int) -> None:
@@ -82,23 +124,22 @@ def send_alert(event_id: int) -> None:
             when = event.created_at
             if when.tzinfo is None:
                 when = when.replace(tzinfo=timezone.utc)
-            rows = [
-                ("회원", _identity(db, user)),
-                ("기관", html.escape(site.name) if site else "없음"),
-                ("내용", ALERT_LABELS[event.detected_category]),
-                ("정도", level),
-                ("시각", when.astimezone(KST).strftime("%Y-%m-%d %H:%M")),
-            ]
-            body = "".join(f"<p>{k}: {v}</p>" for k, v in rows)
-            talk = _talk(db, event.message_id) if event.message_id else ""
-            if talk:
-                body += f"<p>{talk}</p>"
-            body += f'<p><a href="{settings.admin_url}/users/{user.id}">관리자 화면에서 보기</a></p>'
-            body += "<p>자동으로 판정한 결과라 실제와 다를 수 있습니다.</p>"
+            when_text = when.astimezone(KST).strftime("%Y-%m-%d %H:%M")
+            lines = [_identity(db, user), when_text + (f" · {site.name}" if site else "")]
+            body, text = _render(
+                level,
+                _LEVEL_COLORS.get(event.risk_level, "#666"),
+                ALERT_LABELS[event.detected_category],
+                lines,
+                _talk(db, event.message_id) if event.message_id else [],
+                f"{settings.admin_url}/users/{user.id}",
+            )
             # 기관 회원이면 그 기관의 수신자에게만. 기관이 정해 두지 않았으면 기본 수신자에게 — 알림을 버리지 않는다
             to = [e for e in site.alert_emails.split(",") if e] if site else []
             where = f"[{site.name}] " if site else ""
-            sent = mail.send(to or settings.safety_alert_recipients, f"{where}[체다] 위험 신호 알림 ({level})", body)
+            # 제목이 같으면 Gmail 이 앞 메일과 묶고 겹치는 대화를 접어 버린다 — 시각을 넣어 따로 뜨게 한다
+            subject = f"{where}[체다] 위험 신호 알림 ({level}) {when_text[5:]}"
+            sent = mail.send(to or settings.safety_alert_recipients, subject, body, text)
             event.description = f"{event.description or ''}; mail={'sent' if sent else 'failed'}"
             db.commit()
     except Exception:  # noqa: BLE001

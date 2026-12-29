@@ -2,9 +2,7 @@
 
 설정이 없거나 실패해도 예외를 던지지 않고 False 를 돌려준다. 메일 때문에 회원 요청이 실패하면 안 된다.
 """
-import html
 import logging
-import re
 import smtplib
 from email.message import EmailMessage
 from email.utils import formataddr, formatdate, make_msgid
@@ -17,14 +15,8 @@ logger = logging.getLogger(__name__)
 SENDER_NAME = "체다 알림"
 
 
-def _plain(html_body: str) -> str:
-    """HTML 본문의 일반 글 판. HTML 만 보낸 첫 시험이 스팸함으로 가서 함께 보낸다(2026-12-29)."""
-    text = re.sub(r'<a href="([^"]+)">(.*?)</a>', r"\2: \1", html_body)
-    text = re.sub(r"<br>|</p>", "\n", text)
-    return html.unescape(re.sub(r"<[^>]+>", "", text)).strip() + "\n"
-
-
-def send(to: list[str], subject: str, html_body: str) -> bool:
+def send(to: list[str], subject: str, html_body: str, text: str) -> bool:
+    """HTML 과 일반 글을 함께 보낸다 — HTML 만 보낸 첫 시험이 스팸함으로 갔다(2026-12-29)."""
     s = get_settings()
     if not s.gmail_smtp_user or not s.gmail_smtp_password or not to:
         logger.warning("메일 설정이 없어 보내지 않음: subject=%r", subject)
@@ -36,7 +28,7 @@ def send(to: list[str], subject: str, html_body: str) -> bool:
         msg["Subject"] = subject
         msg["Date"] = formatdate(localtime=True)
         msg["Message-ID"] = make_msgid(domain="cheddar-care.com")
-        msg.set_content(_plain(html_body))
+        msg.set_content(text)
         msg.add_alternative(f'<html lang="ko"><body>{html_body}</body></html>', subtype="html")
         with smtplib.SMTP("smtp.gmail.com", 587, timeout=20) as server:
             server.starttls()

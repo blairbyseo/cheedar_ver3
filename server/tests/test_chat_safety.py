@@ -1,5 +1,6 @@
 """대화 위험 감지 — 판정표, 대화 전환, 관리자 기록, 메일. AI 와 메일 서버에는 닿지 않는다."""
 import json
+import re
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
@@ -56,8 +57,8 @@ class World:
             self.replies.append(kw)
             yield self.reply if kw.get("instruction") else NORMAL
 
-        def fake_send(to, subject, body):
-            self.mails.append((to, subject, body))
+        def fake_send(to, subject, body, text):
+            self.mails.append((to, subject, body, text))
             return self.mail_ok
 
         monkeypatch.setattr(openai_client, "short_completion", fake_short)
@@ -166,12 +167,15 @@ def test_concern_switches_reply_records_and_mails_once(world):
     [event] = world.events
     assert (event.detected_category, event.risk_level) == ("chat_suicide_concern", RiskLevel.HIGH)
     assert event.description.endswith("mail=sent")
-    [(to, subject, body)] = world.mails
+    [(to, subject, body, text)] = world.mails
     assert to == ["a@example.invalid", "b@example.invalid"] and "높음" in subject
-    assert "회원: 요즘 그냥 죽고 싶어요" in body
+    assert '"요즘 그냥 죽고 싶어요"' in text and "요즘 그냥 죽고 싶어요" in body
+    assert "최근 하루 대화" not in text                              # 한 마디뿐이면 되풀이하지 않는다
     assert world.reply not in body                                   # 그 말까지만. 뒤의 답은 없다
-    assert "&lt;b&gt;김&lt;/b&gt; (여 · 34세) · 아이디: kim" in body and "<b>" not in body
+    assert "&lt;b&gt;김&lt;/b&gt; (여 · 34세) · 아이디 kim" in body and "<b>" not in body
     assert f"/users/{world.user_id}" in body
+
+    assert re.search(r" \d\d-\d\d \d\d:\d\d$", subject)            # 제목이 매번 달라야 Gmail 이 묶어서 접지 않는다
 
     # 이어지는 말: 이야기를 잇고, 109 는 되풀이하지 않고, 메일도 다시 가지 않는다
     world.grades["네, 자주요"] = "b"
@@ -270,9 +274,10 @@ def test_mail_carries_recent_talk_like_mindful_diary(world):
     world.say("어제는 떡볶이\n먹었어요")
     world.grades["죽고 싶"] = "b"
     world.say("<img src=x> 죽고 싶어요")
-    [(_, _, body)] = world.mails
-    assert f"회원: 어제는 떡볶이<br>먹었어요<br>체다: {NORMAL}<br>회원: &lt;img src=x&gt; 죽고 싶어요" in body
-    assert "오래된 이야기" not in body and "<img" not in body
+    [(_, _, body, text)] = world.mails
+    assert f"최근 하루 대화\n회원: 어제는 떡볶이\n먹었어요\n체다: {NORMAL}\n회원: <img src=x> 죽고 싶어요\n" in text
+    assert "어제는 떡볶이<br>먹었어요" in body and "&lt;img src=x&gt; 죽고 싶어요" in body
+    assert "오래된 이야기" not in body + text and "<img" not in body
 
 
 def test_mail_talk_is_capped(world):
@@ -281,8 +286,8 @@ def test_mail_talk_is_capped(world):
         s.commit()
     world.grades["죽고 싶"] = "b"
     world.say("죽고 싶어요")
-    body = world.mails[0][2]
-    assert body.count("회원: ") == safety_alert.TALK_MAX + 1 and "말39번" in body and "말20번" not in body  # +1 은 이름 줄
+    text = world.mails[0][3]
+    assert text.count("회원: ") == safety_alert.TALK_MAX and "말39번" in text and "말20번" not in text
 
 
 @pytest.mark.parametrize(
@@ -301,8 +306,8 @@ def test_site_members_alert_goes_to_that_site(world, site_emails, to):
     world.edit(join_site)
     world.grades["죽고 싶"] = "b"
     world.say("죽고 싶어요")
-    [(sent_to, subject, body)] = world.mails
-    assert sent_to == to and subject.startswith("[신세계병원] [체다]") and "기관: 신세계병원" in body
+    [(sent_to, subject, body, text)] = world.mails
+    assert sent_to == to and subject.startswith("[신세계병원] [체다]") and "신세계병원" in body and "신세계병원" in text
 
 
 def test_survey_mail_only_for_suicide_flags(world):
@@ -318,7 +323,7 @@ def test_survey_mail_only_for_suicide_flags(world):
     assert world.mails == []
     safety_alert.send_alert(add("survey_suicide_acute", RiskLevel.CRITICAL))
     assert "위급" in world.mails[0][1] and "설문" in world.mails[0][2]
-    assert world.mails[0][2].count("회원: ") == 1  # 설문에는 대화가 없다
+    assert "회원: " not in world.mails[0][3]  # 설문에는 대화가 없다
 
 
 def test_stream_puts_instruction_last_and_uses_safe_fallback(monkeypatch):
@@ -345,7 +350,7 @@ def test_stream_puts_instruction_last_and_uses_safe_fallback(monkeypatch):
 
 def test_mail_without_settings_is_not_sent(monkeypatch):
     monkeypatch.setattr(get_settings(), "gmail_smtp_user", None)
-    assert mail.send(["a@example.invalid"], "s", "b") is False
+    assert mail.send(["a@example.invalid"], "s", "b", "b") is False
 
 
 def test_mail_has_sender_name_and_both_formats(monkeypatch):
@@ -363,14 +368,12 @@ def test_mail_has_sender_name_and_both_formats(monkeypatch):
         def send_message(self, msg, sender, to): sent.append((msg, sender, to))
 
     monkeypatch.setattr(mail.smtplib, "SMTP", FakeSMTP)
-    body = '<p>회원: 가 &lt;b&gt;</p><p>회원: 안녕<br>체다: 네</p><p><a href="https://a.kr/1">보기</a></p>'
-    assert mail.send(["a@example.invalid", "b@example.invalid"], "[체다] 알림", body) is True
+    assert mail.send(["a@example.invalid", "b@example.invalid"], "[체다] 알림", "<p>안녕</p>", "안녕\n") is True
     [(msg, sender, to)] = sent
     assert sender == "team@example.invalid" and to == ["a@example.invalid", "b@example.invalid"]
     assert msg["From"] == "체다 알림 <team@example.invalid>" and msg["Date"] and msg["Message-ID"]
     plain, rich = msg.iter_parts()
-    assert plain.get_content() == "회원: 가 <b>\n회원: 안녕\n체다: 네\n보기: https://a.kr/1\n"
-    assert body in rich.get_content()
+    assert plain.get_content() == "안녕\n" and "<p>안녕</p>" in rich.get_content()
     # 줄바꿈이 든 제목(다른 헤더 끼워 넣기)은 보내지 않는다
-    assert mail.send(["a@example.invalid"], "제목\nBcc: x@example.invalid", body) is False
+    assert mail.send(["a@example.invalid"], "제목\nBcc: x@example.invalid", "x", "x") is False
     assert len(sent) == 1
