@@ -7,7 +7,7 @@
 """
 import html
 import logging
-from datetime import timedelta
+from datetime import timedelta, timezone
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -80,14 +80,14 @@ def send_alert(event_id: int) -> None:
             settings = get_settings()
             level = _LEVEL_LABELS.get(event.risk_level, event.risk_level.value)
             when = event.created_at
-            if when.tzinfo is not None:
-                when = when.astimezone(KST)
+            if when.tzinfo is None:
+                when = when.replace(tzinfo=timezone.utc)
             rows = [
                 ("회원", _identity(db, user)),
                 ("기관", html.escape(site.name) if site else "없음"),
                 ("내용", ALERT_LABELS[event.detected_category]),
                 ("정도", level),
-                ("시각", when.strftime("%Y-%m-%d %H:%M")),
+                ("시각", when.astimezone(KST).strftime("%Y-%m-%d %H:%M")),
             ]
             body = "".join(f"<p>{k}: {v}</p>" for k, v in rows)
             talk = _talk(db, event.message_id) if event.message_id else ""

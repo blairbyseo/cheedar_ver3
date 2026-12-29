@@ -346,3 +346,31 @@ def test_stream_puts_instruction_last_and_uses_safe_fallback(monkeypatch):
 def test_mail_without_settings_is_not_sent(monkeypatch):
     monkeypatch.setattr(get_settings(), "gmail_smtp_user", None)
     assert mail.send(["a@example.invalid"], "s", "b") is False
+
+
+def test_mail_has_sender_name_and_both_formats(monkeypatch):
+    settings = get_settings()
+    monkeypatch.setattr(settings, "gmail_smtp_user", "team@example.invalid")
+    monkeypatch.setattr(settings, "gmail_smtp_password", "pw")
+    sent = []
+
+    class FakeSMTP:
+        def __init__(self, *a, **k): ...
+        def __enter__(self): return self
+        def __exit__(self, *a): ...
+        def starttls(self): ...
+        def login(self, *a): ...
+        def send_message(self, msg, sender, to): sent.append((msg, sender, to))
+
+    monkeypatch.setattr(mail.smtplib, "SMTP", FakeSMTP)
+    body = '<p>회원: 가 &lt;b&gt;</p><p>회원: 안녕<br>체다: 네</p><p><a href="https://a.kr/1">보기</a></p>'
+    assert mail.send(["a@example.invalid", "b@example.invalid"], "[체다] 알림", body) is True
+    [(msg, sender, to)] = sent
+    assert sender == "team@example.invalid" and to == ["a@example.invalid", "b@example.invalid"]
+    assert msg["From"] == "체다 알림 <team@example.invalid>" and msg["Date"] and msg["Message-ID"]
+    plain, rich = msg.iter_parts()
+    assert plain.get_content() == "회원: 가 <b>\n회원: 안녕\n체다: 네\n보기: https://a.kr/1\n"
+    assert body in rich.get_content()
+    # 줄바꿈이 든 제목(다른 헤더 끼워 넣기)은 보내지 않는다
+    assert mail.send(["a@example.invalid"], "제목\nBcc: x@example.invalid", body) is False
+    assert len(sent) == 1
