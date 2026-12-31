@@ -30,6 +30,7 @@ from app.models.daily_sleep import DailySleep
 from app.models.sleep_empty_night import SleepEmptyNight
 from app.models.sleep_reference import SleepReferenceSession
 from app.models.step_reference import StepReferenceDay
+from app.services.sleep_reference_totals import reference_totals
 from app.models.daily_steps import DailySteps
 from app.models.inquiry import Inquiry
 from app.models.invite_code import InviteCode, normalize_code
@@ -910,24 +911,7 @@ def get_user_reference_sleep(
     return AdminReferenceSleep(sessions=sessions)
 
 
-def _reference_totals(r: SleepReferenceSession) -> dict:
-    """워치 기록 한 줄의 단계별 분 합계. 단계 없이 '잔 구간'만 온 기록은 전체가 잔 시간."""
-    stages = r.stages or []
-    secs: dict[str, int] = {}
-    for st in stages:
-        secs[st["st"]] = secs.get(st["st"], 0) + (st["e"] - st["s"])
-    if stages:
-        asleep = sum(secs.get(k, 0) for k in ("light", "deep", "rem", "asleep"))
-    else:
-        asleep = round((r.end_at - r.start_at).total_seconds())
-    return {
-        "asleep_minutes": asleep // 60,
-        "awake_minutes": (secs.get("awake", 0) + secs.get("inBed", 0)) // 60,
-        "light_minutes": secs.get("light", 0) // 60,
-        "deep_minutes": secs.get("deep", 0) // 60,
-        "rem_minutes": secs.get("rem", 0) // 60,
-        "has_stages": any(k in secs for k in ("light", "deep", "rem")),
-    }
+_reference_totals = reference_totals
 
 
 def _sleep_detail_summary(rows: list, mean) -> dict:

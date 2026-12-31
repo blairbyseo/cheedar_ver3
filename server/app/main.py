@@ -22,6 +22,7 @@ from app.routers import points as points_router
 from app.routers import reports as reports_router
 from app.routers import rewards as rewards_router
 from app.routers import sheet_sync as sheet_sync_router
+from app.routers import sheet_sync_wearable as sheet_sync_wearable_router
 from app.routers import survey as survey_router
 from app.routers import telemetry as telemetry_router
 from app.services.safety_alert import resend_missed
@@ -69,6 +70,7 @@ app.include_router(admin_router.router)
 app.include_router(admin_analytics_router.router)
 app.include_router(site_admin_router.router)
 app.include_router(sheet_sync_router.router)
+app.include_router(sheet_sync_wearable_router.router)
 
 
 @app.get("/health")
