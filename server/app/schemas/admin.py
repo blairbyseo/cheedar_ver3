@@ -112,6 +112,8 @@ class AdminUserDetail(BaseModel):
     site_code: str | None = None
     last_platform: str | None = None  # 마지막 접속 기기: ios | android | web
     last_active_at: datetime | None = None  # 최근 사용 시각
+    # 워치 모니터링 시트에 나오는 연구 ID(app/services/research_id.py) — 시트 ↔ 회원 대응은 여기서만 본다
+    research_id: str | None = None
     created_at: datetime
     # 집계값 — 탭별 데이터 양을 미리 보여주는 데 쓴다.
     meal_count: int

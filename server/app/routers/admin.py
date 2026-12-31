@@ -30,6 +30,7 @@ from app.models.daily_sleep import DailySleep
 from app.models.sleep_empty_night import SleepEmptyNight
 from app.models.sleep_reference import SleepReferenceSession
 from app.models.step_reference import StepReferenceDay
+from app.services.research_id import research_id
 from app.services.sleep_reference_totals import reference_totals
 from app.models.daily_steps import DailySteps
 from app.models.inquiry import Inquiry
@@ -614,6 +615,7 @@ def get_user(
     ) or 0
 
     return AdminUserDetail(
+        research_id=research_id(user.id),
         id=user.id,
         user_id=user.user_id,
         nickname=user.nickname,

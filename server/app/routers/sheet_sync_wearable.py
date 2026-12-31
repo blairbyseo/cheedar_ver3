@@ -9,8 +9,10 @@
 - 시트도 따로 만든다 — 연구진만 공유한다.
 
 시트에 나가는 것과 안 나가는 것
-- 사람은 연구 ID(P0017 = users.id)로만 적는다. 아이디·닉네임·이메일은 넣지 않는다.
-  연구 ID ↔ 회원 대응은 관리자 화면에서만 본다.
+- 사람은 연구 ID(app/services/research_id.py, 서버 비밀값으로 만든 HMAC)로만 적는다.
+  아이디·닉네임·이메일·users.id 는 넣지 않는다. 연구 ID ↔ 회원 대응은 관리자 회원 상세 화면에서만 본다.
+- 기기가 보낸 글자(source_name·device_type)는 정해진 모양만 내보낸다 — '='로 시작하는 값이
+  시트에서 수식으로 실행되지 않게(수식 주입 방지).
 - 단계 구간 원본(stages JSON)은 넣지 않는다. 단계별 분 합계만.
 - 기관 회원과 탈퇴 회원은 넣지 않는다(운영팀 시트와 같은 규칙).
 
@@ -20,6 +22,7 @@
 - daily: 최근 30일, 하루 = 한 줄
 """
 
+import re
 import secrets
 from datetime import date as DateType
 from datetime import datetime, timedelta, timezone
@@ -35,6 +38,7 @@ from app.models.daily_sleep import DailySleep
 from app.models.sleep_reference import SleepReferenceSession
 from app.models.step_reference import StepReferenceDay
 from app.models.user import User
+from app.services.research_id import research_id
 from app.services.sleep_reference_totals import reference_totals
 
 router = APIRouter(prefix="/api/sheet-sync", tags=["sheet-sync"])
@@ -104,26 +108,37 @@ def _check_token(token: str | None) -> None:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid sync token")
 
 
-def research_id(user_pk: int) -> str:
-    return f"P{user_pk:04d}"
+_DEVICE_TYPES = {"watch", "phone", "ring", "scale", "chest_strap", "fitness_band", "head_mounted", "unknown"}
+_PACKAGE_RE = re.compile(r"^[A-Za-z][A-Za-z0-9._-]{0,127}$")
 
 
 def _source(name: str | None) -> str:
+    """기록 앱 이름. 아는 앱은 한글 이름, 모르는 앱은 패키지 모양일 때만 그대로, 나머지는 '기타'."""
     if not name:
         return ""
     if name in _SOURCE_NAMES:
         return _SOURCE_NAMES[name]
     if name.startswith("com.apple."):
         return "애플 건강"
-    return name
+    return name if _PACKAGE_RE.match(name) else "기타"
+
+
+def _device(kind: str | None) -> str:
+    if not kind:
+        return ""
+    return kind if kind in _DEVICE_TYPES else "기타"
 
 
 def _fmt_dt(value: datetime | None) -> str:
+    """KST 'YYYY-MM-DD HH:MM'. 기기가 보낸 이상한 시각 하나로 표 전체가 깨지지 않게, 못 바꾸면 빈칸."""
     if value is None:
         return ""
-    if value.tzinfo is None:
-        value = value.replace(tzinfo=timezone.utc)
-    return value.astimezone(KST).strftime("%Y-%m-%d %H:%M")
+    try:
+        if value.tzinfo is None:
+            value = value.replace(tzinfo=timezone.utc)
+        return value.astimezone(KST).strftime("%Y-%m-%d %H:%M")
+    except (OverflowError, ValueError, OSError):
+        return ""
 
 
 def _status(gap: int | None) -> str:
@@ -180,7 +195,15 @@ def sheet_sync_wearable(
         ):
             phone[(uid, day)] = minutes
 
-    totals = {r.id: reference_totals(r) for r in sessions}
+    def _safe_totals(r: SleepReferenceSession) -> dict:
+        try:
+            return reference_totals(r)
+        except (KeyError, TypeError, ValueError, OverflowError):
+            # 단계 목록 모양이 깨진 기록 — 그 줄만 0으로
+            return {"asleep_minutes": 0, "awake_minutes": 0, "light_minutes": 0,
+                    "deep_minutes": 0, "rem_minutes": 0, "has_stages": False}
+
+    totals = {r.id: _safe_totals(r) for r in sessions}
 
     # ── 밤별
     nights = [NIGHTS_HEADER]
@@ -192,7 +215,7 @@ def sheet_sync_wearable(
                 r.day.isoformat(),
                 research_id(r.user_id),
                 _source(r.source_name),
-                r.device_type or "",
+                _device(r.device_type),
                 _fmt_dt(r.start_at),
                 _fmt_dt(r.end_at),
                 t["asleep_minutes"],

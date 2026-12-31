@@ -160,6 +160,12 @@ export default function UserDetail() {
                     <PlatformBadge platform={user.last_platform} />
                   </>
                 )}
+                {user.research_id && (
+                  <span title="워치 수면 모니터링 시트에 나오는 연구 ID">
+                    {" · 연구 ID "}
+                    {user.research_id}
+                  </span>
+                )}
               </p>
               {user.deleted_at && (
                 <p className="detail-meta withdrawn-meta">

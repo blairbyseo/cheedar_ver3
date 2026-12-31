@@ -19,7 +19,8 @@
  *  - '밤별 기록': 워치 수면 기록 하나 = 한 줄. 같은 밤 폰 측정이 있는지(κ 비교에 쓸 수 있는 밤).
  *  - '일별 요약': 최근 30일, 하루 = 한 줄.
  *
- * 사람은 연구 ID(P0017)로만 나온다. 누가 누구인지는 체다 관리자 화면에서만 본다.
+ * 사람은 연구 ID(예: P3F9A1C07)로만 나온다. 누가 누구인지는 체다 관리자 회원 상세 화면에서만 본다.
+ * 글자 칸이 = + - @ 로 시작하면 앞에 ' 를 붙여 수식으로 실행되지 않게 한다.
  */
 
 const SYNC_URL = 'https://api.cheddar-care.com/api/sheet-sync/wearable';
@@ -92,7 +93,11 @@ function writeTable_(sheet, rows) {
   const nCols = rows[0].length;
   const range = sheet.getRange(1, 1, nRows, nCols);
   range.setNumberFormat('@'); // 날짜를 글자 그대로
-  range.setValues(rows);
+  // 글자가 = + - @ 로 시작하면 수식으로 실행되지 않게 ' 를 붙인다(서버도 거르지만 한 번 더)
+  const safe = rows.map((r) =>
+    r.map((v) => (typeof v === 'string' && /^[=+\-@]/.test(v) ? "'" + v : v))
+  );
+  range.setValues(safe);
   // 숫자 칸은 숫자 서식으로 되돌린다(정렬·합계가 되도록)
   for (let c = 0; c < nCols; c++) {
     if (rows.slice(1).some((r) => typeof r[c] === 'number')) {
